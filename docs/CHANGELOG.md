@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-01 设置分类栏采用 TabStrip
+
+- `SettingsPage.axaml` 与 `Theme.axaml` 使用 FluentAvalonia 主题提供的 `TabStrip` 样式显示分类与选中标识，窄窗口内分类可换行。
+- `UiAuditService.cs` 通过 `TabStrip` 逐项切换分类，核对原有设置页面绑定。
+- 42 项定向测试通过，覆盖七个分类的点击与选择同步。全新 Windows x64 NativeAOT 的 `--ui-audit` 通过，设置页 38 张截图无横向溢出。
+
 ## 2026-12-01 精简漫画翻译设置并修正分类标识
 
 - `MangaTranslationSettingsPage.axaml`、`MangaTranslationOptions.cs` 保留 JMangaTranslator-Fast v1 与 Hy-MT2 漫画日中微调，历史 Qwen 模型留在离线评测入口。

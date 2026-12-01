@@ -9,21 +9,22 @@
          section title itself comes from the shell header, so it is not repeated
          here. -->
     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="24,12,24,6">
-      <ListBox x:Name="SettingsCategories" Classes="categories" ItemsSource="{Binding Categories}"
-               SelectedIndex="{Binding SelectedCategoryIndex, Mode=TwoWay}"
-               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-               AutomationProperties.Name="设置类别">
-        <ListBox.ItemsPanel>
+      <TabStrip x:Name="SettingsCategories" ItemsSource="{Binding Categories}"
+                SelectedIndex="{Binding SelectedCategoryIndex, Mode=TwoWay}"
+                AutomationProperties.Name="设置类别">
+        <TabStrip.Styles>
+          <Style Selector="TabStripItem">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Foreground" Value="{DynamicResource AppTextSecondaryBrush}" />
+          </Style>
+        </TabStrip.Styles>
+        <TabStrip.ItemsPanel>
           <ItemsPanelTemplate>
             <WrapPanel Orientation="Horizontal" />
           </ItemsPanelTemplate>
-        </ListBox.ItemsPanel>
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <TextBlock Text="{Binding}" />
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+        </TabStrip.ItemsPanel>
+      </TabStrip>
       <Button Grid.Column="1" Classes="accent" Content="{Binding SaveLabel}" Click="OnApplyAll"
               IsEnabled="{Binding !IsSaving}" VerticalAlignment="Center" />
     </Grid>

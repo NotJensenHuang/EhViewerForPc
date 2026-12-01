@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using EhViewerForPc.Core.Download;
@@ -173,7 +174,7 @@ public static class UiAuditService
             for (int i = 0; i < downloadTabNames.Length; i++) { if (downloadTabs is not null) downloadTabs.SelectedIndex = i; await Capture(downloadTabNames[i], variant); }
             shell.Navigate("settings"); await Task.Delay(250);
             var settingsPage = window.GetVisualDescendants().OfType<SettingsPage>().FirstOrDefault();
-            var categories = settingsPage?.FindControl<ListBox>("SettingsCategories");
+            var categories = settingsPage?.FindControl<TabStrip>("SettingsCategories");
             string[] names = ["account", "network", "browse", "downloads", "reader", "library", "maintenance"];
             for (int i = 0; i < names.Length; i++)
             {
