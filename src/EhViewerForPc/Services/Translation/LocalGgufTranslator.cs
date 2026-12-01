@@ -104,7 +104,7 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
         _contextModel = model.SupportsSceneContext;
         _mangaModel = model.Id switch
         {
-            "hy-mt2-manga-zh-hans" => true,
+            MangaTranslationModelOption.HyMangaId => true,
             MangaTranslationModelOption.QwenContextId or "qwen2.5-7b-ja2zh" or "qwen3-4b-ja2zh-eval" or "qwen3-8b-ja2zh-eval" => false,
             _ => throw new MangaTranslationException("未知的本地翻译模型。", requiresSetup: true),
         };

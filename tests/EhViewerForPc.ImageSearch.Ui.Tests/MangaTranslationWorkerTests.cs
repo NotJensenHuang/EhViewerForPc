@@ -21,21 +21,23 @@ public sealed class MangaTranslationWorkerTests
     }
 
     [Fact]
-    public void CandidateCatalogRejectsUnsupportedDirectionAndKeepsGatedWeightsEvaluationOnly()
+    public void CandidateCatalogFixesTheTargetLanguageAndKeepsRetiredWeightsEvaluationOnly()
     {
-        var english = MangaTranslationLanguageOption.Resolve("en");
-        var chinese = MangaTranslationLanguageOption.Resolve("zh-CN");
+        Assert.Equal([MangaTranslationModelOption.JMangaId, MangaTranslationModelOption.HyMangaId],
+            MangaTranslationModelOption.Choices.Select(model => model.Id).ToArray());
         Assert.All(MangaTranslationModelOption.Choices, model =>
         {
-            Assert.True(model.Supports(chinese));
-            Assert.False(model.Supports(english));
             Assert.Equal(MangaTranslationWorker.ResourcesUnavailable,
-                MangaTranslationWorker.Run(["--session", "model-dir", "native-dir", model.Id, "en"]));
+                MangaTranslationWorker.Run(["page.png", "model-dir", "native-dir", model.Id, "en"]));
+            Assert.Equal(MangaTranslationWorker.InvalidImage,
+                MangaTranslationWorker.Run(["page.png", "model-dir", "native-dir", model.Id, "zh-CN"]));
         });
-        foreach (string id in new[] { "qwen3-4b-ja2zh-eval", "qwen3-8b-ja2zh-eval" })
+        foreach (var model in MangaTranslationModelOption.EvaluationOnly)
         {
-            Assert.Null(MangaTranslationModelOption.Find(id));
-            Assert.NotNull(MangaTranslationModelOption.FindForEvaluation(id));
+            Assert.Null(MangaTranslationModelOption.Find(model.Id));
+            Assert.Equal(model, MangaTranslationModelOption.FindForEvaluation(model.Id));
+            Assert.Equal(MangaTranslationWorker.ResourcesUnavailable,
+                MangaTranslationWorker.Run(["page.png", "model-dir", "native-dir", model.Id, "zh-CN"]));
         }
     }
 
@@ -75,21 +77,17 @@ public sealed class MangaTranslationWorkerTests
     public void ModelAndTargetLanguageReachWorkerAndSurviveJson()
     {
         var model = TestModel;
-        MangaTranslationLanguageOption language = MangaTranslationLanguageOption.Resolve("en");
         var resources = new MangaTranslationBackendPaths("runtime", "models", model, "verified");
         ProcessStartInfo start = MangaTranslationWorker.CreateStartInfo(
-            Path.Combine(AppContext.BaseDirectory, "page.png"), resources, language);
-        Assert.Equal(new[] { "test-model", "en" }, start.ArgumentList.TakeLast(2));
-        Assert.Contains("into English", language.CreatePrompt("行こう！"));
-        Assert.Contains("译为繁体中文", MangaTranslationLanguageOption.Resolve("zh-Hant").CreatePrompt("行こう！"));
-        Assert.Contains("into Arabic", MangaTranslationLanguageOption.Resolve("ar").CreatePrompt("行こう！"));
+            Path.Combine(AppContext.BaseDirectory, "page.png"), resources);
+        Assert.Equal(new[] { "test-model", "zh-CN" }, start.ArgumentList.TakeLast(2));
 
         var page = new MangaOcrResult(8, 8, [], MangaOcrOrt.Provider);
-        var response = MangaTranslationWorker.BuildResponse(page, null, null, model, language);
+        var response = MangaTranslationWorker.BuildResponse(page, null, null, model);
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
         var decoded = JsonSerializer.Deserialize(json, MangaTranslationJsonContext.Default.MangaTranslationResponse)!;
         Assert.Equal(model.Id, decoded.ModelId);
-        Assert.Equal(language.Id, decoded.TargetLanguage);
+        Assert.Equal("zh-CN", decoded.TargetLanguage);
     }
 
     [Fact]
@@ -259,9 +257,8 @@ public sealed class MangaTranslationWorkerTests
     private static MangaTranslationConnection ConnectWorker(string script)
     {
         var model = TestModel;
-        var language = MangaTranslationLanguageOption.Choices[0];
         return new MangaTranslationConnection(WorkerProcess(script),
-            new MangaTranslationBackendPaths("runtime", "models", model, "verified"), language);
+            new MangaTranslationBackendPaths("runtime", "models", model, "verified"));
     }
 
     private static ProcessStartInfo WorkerProcess(string script)

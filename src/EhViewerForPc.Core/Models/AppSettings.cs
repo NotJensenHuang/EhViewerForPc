@@ -91,7 +91,6 @@ public sealed class AppSettings
     public bool AutoTranslateReaderPages { get; set; }
     public string MangaTranslationModelDirectory { get; set; } = string.Empty;
     public string MangaTranslationModelId { get; set; } = string.Empty;
-    public string MangaTranslationTargetLanguage { get; set; } = string.Empty;
 
     /// <summary>Legacy single-root field; migrated into <see cref="Sources"/> on load.</summary>
     public string? LibraryRoot { get; set; }
@@ -168,7 +167,6 @@ public sealed class AppSettings
         ImageSearch.Normalize();
         MangaTranslationModelDirectory ??= string.Empty;
         MangaTranslationModelId ??= string.Empty;
-        MangaTranslationTargetLanguage ??= string.Empty;
         if (SchemaVersion < 5) { ImageQuality = ImageQuality.Resampled; SchemaVersion = 5; }
 
         if (SchemaVersion < 6)

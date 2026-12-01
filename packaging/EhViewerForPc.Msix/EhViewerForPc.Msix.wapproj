@@ -133,26 +133,34 @@
       <_AotSourceFile Include="$(AotPayloadDir)\**\*" Exclude="$(AotPayloadDir)\**\*.pdb" />
       <_EntryManagedPayload Include="@(WapProjPackageFile)" Condition="$([System.String]::Copy('%(WapProjPackageFile.TargetPath)').StartsWith('$(EntryPayloadPrefix)'))" />
     </ItemGroup>
+    <ItemGroup Condition="'$(SkipAotPublish)' != 'true' or '@(_AotSourceFile)' != ''">
+      <_RequiredAotFile Include="EhViewerForPc.exe;libSkiaSharp.dll;libHarfBuzzSharp.dll;av_libglesv2.dll;e_sqlite3.dll" />
+    </ItemGroup>
+    <Error Condition="'%(_RequiredAotFile.Identity)' != '' and !Exists('$(AotPayloadDir)\%(_RequiredAotFile.Identity)')"
+           Text="MSIX 的 NativeAOT 发布目录缺少 %(_RequiredAotFile.Identity)。请重新执行 AOT 发布（不使用 SkipAotPublish）。" />
     <ItemGroup Condition="'@(_AotSourceFile)' != ''">
       <WapProjPackageFile Remove="@(_EntryManagedPayload)" />
       <UploadWapProjPackageFile Remove="@(_EntryManagedPayload)" />
       <_FileToCopy Remove="@(_EntryManagedPayload)" />
       <_UploadFileToCopy Remove="@(_EntryManagedPayload)" />
-      <WapProjPackageFile Include="%(_AotSourceFile.Identity)">
+      <_AotPayloadFile Include="%(_AotSourceFile.Identity)">
         <TargetPath>$(EntryPayloadPrefix)%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
-      </WapProjPackageFile>
-      <UploadWapProjPackageFile Include="%(_AotSourceFile.Identity)">
-        <TargetPath>$(EntryPayloadPrefix)%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
-      </UploadWapProjPackageFile>
-      <_FileToCopy Include="%(_AotSourceFile.Identity)">
-        <TargetPath>$(EntryPayloadPrefix)%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
-        <CopyToTargetPath>$([System.IO.Path]::Combine($(AotPayloadLayoutRoot), '$(EntryPayloadPrefix)', '%(RecursiveDir)%(Filename)%(Extension)'))</CopyToTargetPath>
-      </_FileToCopy>
-      <_UploadFileToCopy Include="%(_AotSourceFile.Identity)">
-        <TargetPath>$(EntryPayloadPrefix)%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
-        <CopyToTargetPath>$([System.IO.Path]::Combine($(AotPayloadLayoutRoot), '$(EntryPayloadPrefix)', '%(RecursiveDir)%(Filename)%(Extension)'))</CopyToTargetPath>
-      </_UploadFileToCopy>
+        <CopyToTargetPath>$(AotPayloadLayoutRoot)\$(EntryPayloadPrefix)%(RecursiveDir)%(Filename)%(Extension)</CopyToTargetPath>
+      </_AotPayloadFile>
+      <WapProjPackageFile Include="@(_AotPayloadFile)" />
+      <UploadWapProjPackageFile Include="@(_AotPayloadFile)" />
+      <_FileToCopy Include="@(_AotPayloadFile)" />
+      <_UploadFileToCopy Include="@(_AotPayloadFile)" />
     </ItemGroup>
     <Message Condition="'@(_AotSourceFile)' == '' and '$(SkipAotPublish)' == 'true'" Importance="high" Text="MSIX: AOT payload not found at $(AotPayloadDir); packaging managed build output instead. Run without -p:SkipAotPublish=true." />
+  </Target>
+  <!-- VS 增量部署会按上次部署记录比较源文件时间，可能跳过开发布局中已经缺失的文件。 -->
+  <Target Name="CopyAotPayloadToDevelopmentLayout" AfterTargets="_GenerateAppxPackageRecipe"
+          Condition="'@(_AotPayloadFile)' != ''">
+    <Copy SourceFiles="@(_AotPayloadFile)"
+          DestinationFiles="@(_AotPayloadFile->'$(LayoutDir)\%(TargetPath)')"
+          SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
   </Target>
 </Project>

@@ -59,7 +59,7 @@ dotnet run --project src/EhViewerForPc -c Release
   - 在线页面源按需解析当前页所在的预览分页，图片按需下载并缓存到 `online-cache`；未解析页显示占位，解码后回填真实尺寸
   - 加载状态可见，失败只影响该页并提供「重试本页」；GIF / WebP 动图循环播放、全屏、背景色切换
   - 右键已显示的图片可复制原图位图、另存原文件或在资源管理器定位原文件（在线页定位缓存）。动图复制首帧，另存保留动画并使用新文件名
-  - 在「设置 → 界面与阅读 → 漫画翻译」选择并准备日语到简体中文候选。阅读器支持手动与自动翻译、可复制译文和低置信 OCR 复核。JMangaTranslator-Fast 若把同一气泡中不同的短句译成重复内容，会在可确认短句边界时逐句重试。阅读器会测量闭合气泡的可用空间，按实际换行优先把译文排在泡内。当前缩放下仍排不下时，译文尽量贴着气泡少量向外延伸，避开其他文字并留在可见页内。完整译文也可在「双语文本」查看。可选择试用 Qwen3 4B 语境翻译（Vulkan、本地模型约 2.50 GB），默认参考同页及已翻译的上一相邻页对白；遇到对白缺少画面线索时，可在「双语文本」填写本页场景并点击「结合语境重译」
+  - 在「设置 → 界面与阅读 → 漫画翻译」选择并准备日语到简体中文候选。阅读器支持手动与自动翻译、可复制译文和低置信 OCR 复核。JMangaTranslator-Fast 若把同一气泡中不同的短句译成重复内容，会在可确认短句边界时逐句重试。阅读器会测量闭合气泡的可用空间，按实际换行优先把译文排在泡内。当前缩放下仍排不下时，译文尽量贴着气泡少量向外延伸，避开其他文字并留在可见页内。完整译文也可在「双语文本」查看
   - 本地「重试本页」仅重新下载选中页到副本原路径，更新当前占位和尺寸；失败保留原文件，同目录下载在途时等待写入结束。不具备原画廊链接 / 页号的普通目录只重新载入文件并显示原因；其他缺页仍由「继续下载」处理
   - 阅读器仅在主窗口内打开，沉浸模式隐藏侧栏与标题，按 Esc 退出
   - 图像内存预算覆盖原始解码缓冲、当前位图、预读与动画画布；在线磁盘缓存可设置容量上限与保留时间并按 LRU 淘汰
@@ -128,7 +128,7 @@ dotnet run --project src/EhViewerForPc -c Release
 | :--- | :--- | :--- |
 | 本地资料库 | 只读扫描、多源合并、版本管理、搜索筛选 | 虚拟化网格、按源隔离的签名缓存、缓存优先启动 |
 | 阅读器 | 单页 / 纵向 / 横向、动图、进度、在线页面源 | 按需解析分页、占位回填、共享进度键、图像内存预算 |
-| 漫画翻译 | 日语 → 简体中文、手动与自动翻译、待复核区块 | JMangaTranslator-Fast CPU ONNX，另有 DirectML OCR 与 Vulkan GGUF 试用 |
+| 漫画翻译 | 日语 → 简体中文、手动与自动翻译、待复核区块 | JMangaTranslator-Fast 使用 CPU ONNX，Hy-MT2 漫画日中微调使用 DirectML OCR 和 Vulkan |
 | 下载 | 队列、断点续传、并发与限速、目录搬迁 | 持久化状态、原子写入、迁移日志与回滚 |
 | 在线浏览 | 搜索、订阅、排行榜、书签、详情、评分与归档 | 自研容错 HTML 解析、固定结构夹具回归、Cookie 会话 |
 | 以图搜图 | 索引、裁剪检索、命中页定位 | 托管 C# 后端、SkiaSharp / SQLite、独立无窗口 Host |
@@ -198,7 +198,7 @@ Release 配置默认启用 `PublishAot`，依赖框架的托管发布需显式�
 - HTML 解析、JSON 持久化与绑定均为 AOT 兼容实现；Avalonia 12 起 Dev Tools 为独立产品，项目不引用调试器包，文本整形由 `Avalonia.HarfBuzz` 提供
 - 发布前用 PowerShell 7 运行 `tools/translation/Prepare-NativeAssets.ps1` 准备原生 OCR 与翻译依赖，或通过 `-p:MangaTranslationNativeDirectory=<已准备的目录>` 指定现有资产。归档来源与构建步骤见[原生翻译后端记录](docs/本地漫画翻译原生后端验证-2026-11-24.md)
 - 输出包括原生 exe、Avalonia 原生库以及 `manga-native/` 下的 DirectML、ONNX Runtime、llama.cpp 与所需的 C++ 运行库。发布 ZIP 保持目录结构，权重按需单独准备
-- MSIX 打包：`packaging/EhViewerForPc.Msix` 是 Visual Studio 的 Windows 应用程序打包项目，打包前自动执行 AOT 发布到 `artifacts/msix/aot` 再注入负载（可用 `-p:SkipAotPublish=true` 复用上次产物）
+- MSIX 打包：`packaging/EhViewerForPc.Msix` 是 Visual Studio 的 Windows 应用程序打包项目。构建先发布 NativeAOT 到 `artifacts/msix/aot`，再把负载用于安装包和 `AppX` 开发布局。可用 `-p:SkipAotPublish=true` 复用上次发布的产物。
 - AOT 代码生成只在 publish 管线发生，因此打包工程通过 `PublishAotForMsix` / `InjectAotPayload` 两个 target 完成替换；VS 升级后如打包异常，优先回归这里
 - 包标识更名后旧包无法就地升级，需先卸载旧版本
 
@@ -226,7 +226,7 @@ Release 配置默认启用 `PublishAot`，依赖框架的托管发布需显式�
 | `--single-instance-probe <out.json>` | 无人值守验证单实例唤醒：隐藏窗口 → 第二进程投递请求 → 断言窗口恢复并转发作品 ID |
 | `--image-search-probe-root <dir> --out <json>` | 无窗口验证以图搜图的应用服务链路（需空目录） |
 | `--bookmark-probe-root <dir> --out <json>` | 无窗口验证书签导入导出兼容性（需空目录） |
-| `--manga-translation-worker <PNG> <模型目录> <原生库目录> <模型 ID> <目标语言 ID>` | 阅读器内部无窗进程入口。支持日语到简体中文候选，旧通用模型请求返回退出码 3 |
+| `--manga-translation-worker <PNG> <模型目录> <原生库目录> <模型 ID> zh-CN` | 阅读器内部无窗进程入口。停用模型或其他目标语言的请求返回退出码 3 |
 | `--verbose` | 输出更详细的诊断信息 |
 
 示例：
@@ -287,7 +287,7 @@ logs/                    运行日志（不含 token 与页面内容）
 
 ### 本地漫画翻译后端
 
-旧通用 Hy-MT2 1.8B/7B 已退役。模型设置提供 JMangaTranslator-Fast v1 CPU ONNX，以及 Hy-MT2 漫画日中微调和 Qwen2.5 7B 日中字幕微调两个 GPU 试用选项。JMangaTranslator-Fast 仅限非商用，明确同意权重许可后按需下载。选择候选和简体中文，再准备权重。应用保留旧首选项及磁盘文件。Qwen3 4B/8B 需取得作者许可后手动取得权重，使用 `--manga-translation-worker --evaluate <TSV> <模型目录> <原生库目录> <模型 ID>` 评测。见[部署与命令](docs/MODEL_DEPLOYMENT.md)和[基准报告](docs/BENCHMARK_REPORT.md)。
+在「本地模型」中选择 JMangaTranslator-Fast v1 或 Hy-MT2 漫画日中微调，再准备权重。两者均将日语译为简体中文。JMangaTranslator-Fast 仅限非商用，明确同意权重许可后按需下载。曾选用已停用模型的用户需重新选择，磁盘上的权重保留。历史候选仍可用预先取得的权重，通过 `--manga-translation-worker --evaluate <TSV> <模型目录> <原生库目录> <模型 ID>` 复现评测。见[部署与命令](docs/MODEL_DEPLOYMENT.md)和[基准报告](docs/BENCHMARK_REPORT.md)。
 
 ## 🧪 测试与验证
 

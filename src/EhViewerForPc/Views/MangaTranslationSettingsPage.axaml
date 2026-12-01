@@ -42,24 +42,11 @@
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
-          <SelectableTextBlock Text="候选模型用于日语到简体中文。漫画图片与译文在本机处理。"
+          <SelectableTextBlock Text="日语 → 简体中文，漫画图片与译文在本机处理。"
                                Classes="caption" TextWrapping="Wrap" />
           <SelectableTextBlock Text="JMangaTranslator-Fast 权重采用 CC BY-NC-SA 4.0，仅限非商用。选择「同意许可并准备模型」后才下载或校验权重。"
                                Classes="caption" TextWrapping="Wrap" IsVisible="{Binding RequiresNonCommercialLicense}"
                                AutomationProperties.AutomationId="MangaTranslation.NonCommercialLicense" />
-          <SelectableTextBlock Text="读取同页和已经翻译的上一相邻页对白。可在阅读器的双语文本中补充本页场景。"
-                               TextWrapping="Wrap" Classes="secondary" IsVisible="{Binding SupportsSceneContext}"
-                               AutomationProperties.AutomationId="MangaTranslation.SceneContextSupport" />
-          <SelectableTextBlock Text="目标语言" FontWeight="SemiBold" />
-          <ComboBox ItemsSource="{Binding TargetLanguages}" SelectedItem="{Binding SelectedTargetLanguage, Mode=TwoWay}"
-                    HorizontalAlignment="Stretch" AutomationProperties.Name="目标语言"
-                    AutomationProperties.AutomationId="MangaTranslation.TargetLanguage">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="services:MangaTranslationLanguageOption">
-                <TextBlock Text="{Binding Name}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
           <SelectableTextBlock Text="{Binding OperationStatus}" TextWrapping="Wrap" IsVisible="{Binding !HasUnsavedDirectory}"
                                AutomationProperties.AutomationId="MangaTranslation.InstallStatus" />
           <ProgressBar Minimum="0" Maximum="1" Value="{Binding Progress}"

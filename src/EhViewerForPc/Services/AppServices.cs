@@ -145,22 +145,12 @@ public sealed partial class AppServices : IDisposable
         TranslationPreferencesChanged?.Invoke(this, EventArgs.Empty);
 
     internal MangaTranslationPreferences GetMangaTranslationPreferences() => new(
-        Settings.MangaTranslationModelDirectory, MangaTranslationModelOption.Find(Settings.MangaTranslationModelId),
-        MangaTranslationLanguageOption.Resolve(Settings.MangaTranslationTargetLanguage));
+        Settings.MangaTranslationModelDirectory, MangaTranslationModelOption.Find(Settings.MangaTranslationModelId));
 
     internal void SaveTranslationModel(MangaTranslationModelOption model)
     {
         if (GetMangaTranslationPreferences().Model == model) return;
         Settings.MangaTranslationModelId = model.Id;
-        TrySaveSettings(out _);
-        MangaTranslation.RequestWorkerRelease();
-        TranslationPreferencesChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    internal void SaveTranslationLanguage(MangaTranslationLanguageOption language)
-    {
-        if (GetMangaTranslationPreferences().Language == language) return;
-        Settings.MangaTranslationTargetLanguage = language.Id;
         TrySaveSettings(out _);
         MangaTranslation.RequestWorkerRelease();
         TranslationPreferencesChanged?.Invoke(this, EventArgs.Empty);

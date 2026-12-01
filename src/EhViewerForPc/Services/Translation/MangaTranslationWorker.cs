@@ -20,9 +20,10 @@ internal static class MangaTranslationWorker
     public const int TranslationFailed = 6;
     internal const int Canceled = 7;
     internal const string SessionMode = "--session";
+    internal const string TargetLanguage = "zh-CN";
     internal static readonly UTF8Encoding PipeEncoding = new(false, true);
 
-    internal static ProcessStartInfo CreateStartInfo(string snapshot, MangaTranslationBackendPaths resources, MangaTranslationLanguageOption language, bool persistent = false)
+    internal static ProcessStartInfo CreateStartInfo(string snapshot, MangaTranslationBackendPaths resources, bool persistent = false)
     {
         string executable = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "EhViewerForPc.exe");
         var start = new ProcessStartInfo(executable)
@@ -46,7 +47,7 @@ internal static class MangaTranslationWorker
         start.ArgumentList.Add(resources.ModelDirectory);
         start.ArgumentList.Add(resources.RuntimeDirectory);
         start.ArgumentList.Add(resources.Model.Id);
-        start.ArgumentList.Add(language.Id);
+        start.ArgumentList.Add(TargetLanguage);
         return start;
     }
 
@@ -61,14 +62,14 @@ internal static class MangaTranslationWorker
         if (arguments.Length == 3) return ResourcesUnavailable;
         if (arguments is not [var image, var models, var native, var modelId, var languageId])
             return InvalidImage;
-        if (MangaTranslationModelOption.Find(modelId) is not { } model ||
-            MangaTranslationLanguageOption.Find(languageId) is not { } language || !model.Supports(language)) return ResourcesUnavailable;
+        if (MangaTranslationModelOption.Find(modelId) is not { } model || languageId != TargetLanguage)
+            return ResourcesUnavailable;
 
         bool persistent = image == SessionMode;
         if (!persistent && !IsLocalImage(image)) return InvalidImage;
         if (!HasLocalResources(models, native)) return ResourcesUnavailable;
 
-        using var session = new InferenceSession(models, native, model, language);
+        using var session = new InferenceSession(models, native, model);
         if (persistent) return RunSessionAsync(session).GetAwaiter().GetResult();
         int code = session.Infer(image, CancellationToken.None, out MangaTranslationResponse? response);
         if (response is not null)
@@ -194,8 +195,7 @@ internal static class MangaTranslationWorker
 
     private sealed record WorkerJob(string Image, CancellationTokenSource Cancellation, MangaTranslationPageContext Context, bool UsePriorPage);
 
-    private sealed class InferenceSession(string models, string native, MangaTranslationModelOption model,
-        MangaTranslationLanguageOption language) : IDisposable
+    private sealed class InferenceSession(string models, string native, MangaTranslationModelOption model) : IDisposable
     {
         private readonly bool _timings = Environment.GetEnvironmentVariable("EHVIEWER_MANGA_TRANSLATION_TIMINGS") == "1";
         private MangaOcr.Engine? _ocr;
@@ -236,14 +236,14 @@ internal static class MangaTranslationWorker
                 token.ThrowIfCancellationRequested();
                 if (ocr.Regions.Count == 0)
                 {
-                    response = BuildResponse(ocr, null, null, model, language);
+                    response = BuildResponse(ocr, null, null, model);
                 }
                 else if (model.UsesCpu)
                 {
                     JMangaTranslator translator = _jManga ??= JMangaTranslator.Load(native,
                         Path.Combine(models, MangaTranslationModelOption.JMangaDirectory), token);
                     translationReady = Stopwatch.GetTimestamp();
-                    response = BuildResponse(ocr, JMangaTranslator.Provider, text => translator.Translate(text, token), model, language);
+                    response = BuildResponse(ocr, JMangaTranslator.Provider, text => translator.Translate(text, token), model);
                 }
                 else
                 {
@@ -252,7 +252,7 @@ internal static class MangaTranslationWorker
                     string previous = PreviousDialogue(context, usePriorPage);
                     MangaTranslationContextSources[]? regionContext = model.SupportsSceneContext
                         ? new MangaTranslationContextSources[ocr.Regions.Count] : null;
-                    response = BuildResponse(ocr, translator.Device, null, model, language, (text, index, reviewed) =>
+                    response = BuildResponse(ocr, translator.Device, null, model, (text, index, reviewed) =>
                     {
                         (string reference, MangaTranslationContextSources sources) = GetPageContext(ocr.Regions, index,
                             reviewed, previous, model.SupportsSceneContext, context.Scene);
@@ -399,7 +399,7 @@ internal static class MangaTranslationWorker
     }
 
     internal static MangaTranslationResponse BuildResponse(MangaOcrResult ocr, string? device, Func<string, string>? translate,
-        MangaTranslationModelOption? model = null, MangaTranslationLanguageOption? language = null,
+        MangaTranslationModelOption? model = null,
         Func<string, int, IReadOnlyList<MangaTranslationRegion>, string>? translateInContext = null)
     {
         var regions = new MangaTranslationRegion[ocr.Regions.Count];
@@ -472,7 +472,7 @@ internal static class MangaTranslationWorker
             OcrObservations = ocr.Observations,
             RawDetections = ocr.RawDetections,
             ModelId = model?.Id ?? "",
-            TargetLanguage = (language ?? MangaTranslationLanguageOption.Choices[0]).Id,
+            TargetLanguage = MangaTranslationWorker.TargetLanguage,
         };
     }
 

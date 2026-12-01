@@ -11,7 +11,6 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
     private static readonly TimeSpan CancellationGrace = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(2);
     private readonly MangaTranslationBackendPaths _resources;
-    private readonly MangaTranslationLanguageOption _language;
     private readonly Process _process;
     private readonly Task _stderr;
     private readonly byte[] _buffer = new byte[4096];
@@ -21,11 +20,9 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
     private MangaTranslationPageContext _precedingDeliveredPage;
     private CancellationToken _precedingDeliveredToken;
 
-    internal MangaTranslationConnection(ProcessStartInfo start, MangaTranslationBackendPaths resources,
-        MangaTranslationLanguageOption language)
+    internal MangaTranslationConnection(ProcessStartInfo start, MangaTranslationBackendPaths resources)
     {
         _resources = resources;
-        _language = language;
         try { _process = Process.Start(start) ?? throw MangaTranslationService.WorkerError(-1); }
         catch (Win32Exception) { throw MangaTranslationService.WorkerError(-1); }
         _stderr = _process.StandardError.BaseStream.CopyToAsync(Stream.Null);
@@ -33,8 +30,7 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
 
     internal bool IsUsable => _usable && !_process.HasExited;
 
-    internal bool Matches(MangaTranslationBackendPaths resources, MangaTranslationLanguageOption language) =>
-        IsUsable && _resources == resources && _language == language;
+    internal bool Matches(MangaTranslationBackendPaths resources) => IsUsable && _resources == resources;
 
     internal async Task<MangaTranslationResponse> TranslateAsync(string snapshot, int width, int height, CancellationToken token,
         MangaTranslationPageContext context = default)

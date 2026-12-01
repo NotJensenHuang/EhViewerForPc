@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2026-12-01 精简漫画翻译设置并修正分类标识
+
+- `MangaTranslationSettingsPage.axaml`、`MangaTranslationOptions.cs` 保留 JMangaTranslator-Fast v1 与 Hy-MT2 漫画日中微调，历史 Qwen 模型留在离线评测入口。
+- `MangaTranslationWorker.cs` 与漫画翻译服务固定输出简体中文，移除目标语言选项，升级时忽略旧语言字段。
+- `Theme.axaml` 将设置页横向分类的选中标识放到选中项底部。
+- 73 项定向测试通过，覆盖旧模型和旧语向配置，以及深浅主题下五种窗口宽度。全新 Windows x64 NativeAOT 已实际打开设置页并核对模型下拉框。
+
+## 2026-12-01 修复 MSIX 开发布局缺少原生库导致启动崩溃
+
+- `EhViewerForPc.Msix.wapproj` 构建时同步 NativeAOT 负载到 VS 的 `AppX` 开发布局，恢复增量部署遗漏的 DLL，并在发布目录缺少关键文件时报错。
+- 验证覆盖 Windows 11 x64 上的 VS 增量部署、缺少 `libSkiaSharp.dll` 时的构建错误，以及全新 NativeAOT 的离线 UI 烟测和阅读器回归。未签名测试 MSIX 与开发布局中的 29 个应用文件均与发布源的 SHA-256 一致。
+
 ## 2026-11-27 气泡分组与漫画语境翻译
 
 - MangaOcrBubble.cs 对超预算的成对气泡搜索缩减区间，保持闭合纸底证据和右到左顺序。

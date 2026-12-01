@@ -39,7 +39,7 @@ internal static class MangaTranslationEvaluation
                 if (line.Length > 8192) return MangaTranslationWorker.InvalidImage;
                 string[] fields = line.Split('\t');
                 if (fields.Length < 7 || fields[0].Length == 0) return MangaTranslationWorker.InvalidImage;
-                if (fields[1] != "ja" || fields[2] != "zh-CN") continue;
+                if (fields[1] != "ja" || fields[2] != MangaTranslationWorker.TargetLanguage) continue;
                 long start = Stopwatch.GetTimestamp();
                 string translated = "";
                 string status = "review";

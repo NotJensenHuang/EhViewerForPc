@@ -55,7 +55,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
     private MangaTranslationConnection? _worker;
 
     private sealed record CachedPage(ReaderTranslationImage Image, MangaTranslationBackendPaths Resources,
-        MangaTranslationLanguageOption Language, MangaTranslationResponse Result);
+        MangaTranslationResponse Result);
 
     public Task<MangaTranslationResponse> TranslateAsync(ReaderTranslationImage image, CancellationToken token,
         MangaTranslationPageContext context = default)
@@ -67,9 +67,6 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             if (preferences.Model is null)
                 return Task.FromException<MangaTranslationResponse>(
                     new MangaTranslationException(MangaTranslationBackendService.NoTranslationModelMessage, requiresSetup: true));
-            if (!preferences.Model.Supports(preferences.Language))
-                return Task.FromException<MangaTranslationResponse>(
-                    new MangaTranslationException("所选模型只支持日语译为简体中文，请修改目标语言。", requiresSetup: true));
             Task previous = _lastJob;
             var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _lastJob = completed.Task;
@@ -126,7 +123,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             throw;
         }
 
-        if (_worker is { } existing && !existing.Matches(resources, preferences.Language))
+        if (_worker is { } existing && !existing.Matches(resources))
             await StopWorkerAsync().ConfigureAwait(false);
 
         // CPU 单气泡结果不依赖阅读会话上下文，可按源图和模型版本复用。
@@ -145,7 +142,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             for (LinkedListNode<CachedPage>? item = cacheable ? _cachedPages.First : null; item is not null; item = item.Next)
             {
                 CachedPage cached = item.Value;
-                if (cached.Image != image || cached.Resources != resources || cached.Language != preferences.Language) continue;
+                if (cached.Image != image || cached.Resources != resources) continue;
                 using FileStream source = OpenCurrentSource(image);
                 token.ThrowIfCancellationRequested();
                 _cachedPages.Remove(item);
@@ -168,13 +165,12 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
 
             token.ThrowIfCancellationRequested();
             _worker ??= new MangaTranslationConnection(
-                MangaTranslationWorker.CreateStartInfo(snapshot, resources, preferences.Language, persistent: true),
-                resources, preferences.Language);
+                MangaTranslationWorker.CreateStartInfo(snapshot, resources, persistent: true), resources);
             MangaTranslationResponse result;
             try
             {
                 result = await _worker.TranslateAsync(snapshot, width, height, token, context).ConfigureAwait(false);
-                if (result.ModelId != resources.Model.Id || result.TargetLanguage != preferences.Language.Id ||
+                if (result.ModelId != resources.Model.Id || result.TargetLanguage != MangaTranslationWorker.TargetLanguage ||
                     result.OcrProvider != (resources.Model.UsesCpu ? MangaOcrOrt.CpuProvider : MangaOcrOrt.Provider))
                     throw InvalidResponse();
             }
@@ -189,7 +185,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
                 Array.TrueForAll(result.Regions, static region => region.Review == MangaTranslationRegionReview.None) &&
                 !Array.Exists(result.OcrObservations, static observation => observation.RequiresReview))
             {
-                _cachedPages.AddFirst(new CachedPage(image, resources, preferences.Language, result));
+                _cachedPages.AddFirst(new CachedPage(image, resources, result));
                 if (_cachedPages.Count > CachedPages) _cachedPages.RemoveLast();
             }
             return result;

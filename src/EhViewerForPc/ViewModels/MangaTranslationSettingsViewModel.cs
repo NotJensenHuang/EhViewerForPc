@@ -11,7 +11,6 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     private readonly MangaTranslationBackendService _backend;
     private readonly Func<string, IProgress<MangaTranslationInstallProgress>, CancellationToken, MangaTranslationModelOption, Task> _installResources;
     private MangaTranslationModelOption? _selectedModel;
-    private MangaTranslationLanguageOption _selectedTargetLanguage;
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _installation;
     private Task? _cancelCallbacks;
@@ -50,17 +49,11 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
         MangaTranslationPreferences preferences = services.GetMangaTranslationPreferences();
         _selectedModel = initialModel ?? preferences.Model;
         if (_selectedModel is null) _operationStatus = "请先选择一个本地翻译候选模型。";
-        _selectedTargetLanguage = preferences.Language;
         string configured = preferences.ModelDirectory ?? "";
         _savedDirectory = _modelDirectory = configured.Length == 0 ? _backend.DefaultModelDirectory : configured;
     }
 
-    public bool SupportsSceneContext => _selectedModel?.SupportsSceneContext == true;
-
     public IReadOnlyList<MangaTranslationModelOption> Models => MangaTranslationModelOption.Choices;
-    public IReadOnlyList<MangaTranslationLanguageOption> TargetLanguages => _selectedModel is { } model
-        ? MangaTranslationLanguageOption.Choices.Where(model.Supports).ToArray()
-        : MangaTranslationLanguageOption.Choices;
 
     public MangaTranslationModelOption? SelectedModel
     {
@@ -69,27 +62,12 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
         {
             if (!CanSelectModel || value is null || MangaTranslationModelOption.Find(value.Id) != value || !SetProperty(ref _selectedModel, value)) return;
             OnPropertyChanged(nameof(CanInstall));
-            OnPropertyChanged(nameof(TargetLanguages));
             OnPropertyChanged(nameof(RequiresNonCommercialLicense));
-            OnPropertyChanged(nameof(SupportsSceneContext));
             OnPropertyChanged(nameof(InstallLabel));
             _services.SaveTranslationModel(value);
             IsReady = false;
             OperationStatus = "正在检查所选模型…";
             _ = CheckDirectoryAsync(_services.Settings.MangaTranslationModelDirectory, save: false, preserveInput: true);
-        }
-    }
-
-    public MangaTranslationLanguageOption SelectedTargetLanguage
-    {
-        get => _selectedTargetLanguage;
-        set
-        {
-            if (_disposed || value is null || _selectedModel?.Supports(value) == false ||
-                !SetProperty(ref _selectedTargetLanguage, value)) return;
-            _services.SaveTranslationLanguage(value);
-            if (!IsBusy && _selectedModel is not null)
-                _ = CheckDirectoryAsync(_services.Settings.MangaTranslationModelDirectory, save: false, preserveInput: true);
         }
     }
 
@@ -224,10 +202,10 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             _savedDirectory = result.Directory;
             if (restoreSavedDirectory) ModelDirectory = result.Directory;
             _nativeLibrariesAvailable = result.Native;
-            IsReady = result.Ready && model?.Supports(SelectedTargetLanguage) == true;
+            IsReady = result.Ready;
             SetRetryLabel(false);
             OperationStatus = model is null ? "请先选择一个本地翻译候选模型。" :
-                !model.Supports(SelectedTargetLanguage) ? "当前模型只支持简体中文，请选择该目标语言。" : result.Ready ? "本地资源已就绪，可以在阅读器翻译本页。" : result.Native
+                result.Ready ? "本地资源已就绪，可以在阅读器翻译本页。" : result.Native
                 ? "本地模型尚未准备完整。" : MangaTranslationBackendService.MissingNativeLibrariesMessage;
         }
         catch (OperationCanceledException) when (_disposed) { }
@@ -277,12 +255,11 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             job.Token.ThrowIfCancellationRequested();
             if (!_disposed)
             {
-                bool supportsLanguage = model.Supports(SelectedTargetLanguage);
-                IsReady = ready && supportsLanguage;
-                if (IsReady) _services.NotifyTranslationResourcesReady();
+                IsReady = ready;
+                if (ready) _services.NotifyTranslationResourcesReady();
                 SetRetryLabel(!ready);
                 OperationStatus = ready
-                    ? supportsLanguage ? "本地资源已就绪，可以在阅读器翻译本页。" : "当前模型只支持简体中文，请选择该目标语言。"
+                    ? "本地资源已就绪，可以在阅读器翻译本页。"
                     : "资源仍未准备完整，请重新尝试。";
             }
         }

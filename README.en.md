@@ -59,7 +59,7 @@ Online browsing is available on first launch. To use the local library, point "L
   - The online page source resolves only the preview pagination block containing the current page; images are downloaded on demand and cached under `online-cache`. Unresolved pages show placeholders that are filled with real dimensions after decoding
   - Load states are visible; a failure affects only that page and offers "Retry this page". Animated GIF / WebP playback, fullscreen and background colour options are available
   - Right-click a loaded page image to copy its original bitmap, save its original file, or reveal the file in Explorer. Online pages reveal their cached files. Copying an animation uses its first frame. Saving preserves the animation and requires a new filename
-  - Choose and prepare a Japanese-to-Simplified-Chinese candidate in Settings → Interface and Reading → Manga Translation. The reader supports manual and automatic translation, copyable results, and review of low-confidence OCR. If JMangaTranslator-Fast repeats the same translation for different short utterances in one bubble, it retries them individually when it can identify the boundaries. The reader measures the usable interior of closed bubbles and wraps text there first. If the translation still cannot fit at a readable size at the current zoom, it extends just beyond the bubble where space permits and avoids neighboring text. Bilingual Text also shows the complete translation. The optional Qwen3 4B context model (Vulkan, about 2.50 GB) uses nearby dialogue and the preceding page when it has already been translated. For dialogue whose meaning depends on the artwork, add a page scene in Bilingual Text and choose Retranslate with Context
+  - Choose and prepare a Japanese-to-Simplified-Chinese candidate in Settings → Interface and Reading → Manga Translation. The reader supports manual and automatic translation, copyable results, and review of low-confidence OCR. If JMangaTranslator-Fast repeats the same translation for different short utterances in one bubble, it retries them individually when it can identify the boundaries. The reader measures the usable interior of closed bubbles and wraps text there first. If the translation still cannot fit at a readable size at the current zoom, it extends just beyond the bubble where space permits and avoids neighboring text. Bilingual Text also shows the complete translation
   - Local "Retry this page" downloads only the selected page to the original copy folder and refreshes its placeholder and dimensions. Failed transfers preserve the original file; active writers in the same folder finish first. Ordinary folders without an original gallery link/page number reload local files and show the reason; "Continue download" handles the other missing pages
   - The reader opens inside the main window only; immersive mode hides the sidebar and title, and Esc exits it
   - An image memory budget covers raw decode buffers, the current bitmap, prefetch and animation canvases; the online disk cache has configurable size and retention limits with LRU eviction
@@ -128,7 +128,7 @@ Online browsing is available on first launch. To use the local library, point "L
 | :--- | :--- | :--- |
 | Local Library | Read-only scanning, multi-source merge, version management, search and filters | Virtualized grid, per-source signature cache, cache-first startup |
 | Reader | Single / vertical / horizontal modes, animation, progress, online page source | On-demand pagination, placeholder backfill, shared progress key, image memory budget |
-| Manga Translation | Japanese-to-Simplified-Chinese manual and automatic translation and region review | JMangaTranslator-Fast CPU ONNX, plus trial DirectML OCR and Vulkan GGUF models |
+| Manga Translation | Japanese-to-Simplified-Chinese manual and automatic translation and region review | JMangaTranslator-Fast uses CPU ONNX. The Hy-MT2 manga fine-tune uses DirectML OCR and Vulkan |
 | Downloads | Queue, resume, concurrency and throttling, directory relocation | Persisted state, atomic writes, migration journal and rollback |
 | Online Browsing | Search, subscriptions, rankings, bookmarks, details, rating and archives | In-house tolerant HTML parser, fixed-structure fixture tests, cookie session |
 | Image Search | Indexing, cropped queries, matched-page location | Managed C# backend, SkiaSharp / SQLite, separate windowless host |
@@ -198,7 +198,7 @@ The Release configuration enables `PublishAot` by default, so framework-dependen
 - HTML parsing, JSON persistence and bindings are AOT-compatible. Since Avalonia 12, Dev Tools is a separate product, so no debugger package is referenced; text shaping is provided by `Avalonia.HarfBuzz`
 - Before publishing, prepare the native OCR and translation dependencies with `tools/translation/Prepare-NativeAssets.ps1` in PowerShell 7 or point `-p:MangaTranslationNativeDirectory=<prepared-directory>` at existing assets. See the [native translation notes](docs/本地漫画翻译原生后端验证-2026-11-24.md) for archive sources and build steps
 - The output includes the native exe, Avalonia libraries, and DirectML, ONNX Runtime, llama.cpp and required C++ runtime libraries in `manga-native/`. The ZIP preserves the directory layout. Model weights are prepared separately on demand
-- MSIX packaging: `packaging/EhViewerForPc.Msix` is a Visual Studio Windows application packaging project. It runs an AOT publish into `artifacts/msix/aot` before injecting the payload (`-p:SkipAotPublish=true` reuses the previous output)
+- MSIX packaging uses the Visual Studio Windows application packaging project at `packaging/EhViewerForPc.Msix`. The build publishes NativeAOT to `artifacts/msix/aot` and uses the payload for both the installer and the `AppX` development layout. Use `-p:SkipAotPublish=true` to reuse the previous publish output.
 - AOT code generation happens only in the publish pipeline, so the packaging project uses the `PublishAotForMsix` / `InjectAotPayload` targets to replace the payload; check these first if packaging breaks after a Visual Studio upgrade
 - After the package identity was renamed, existing installations cannot be upgraded in place; uninstall the old package first
 
@@ -226,7 +226,7 @@ All unattended modes run without dialogs; diagnostics can be written to the path
 | `--single-instance-probe <out.json>` | Unattended single-instance check: hide the window, signal from a second process, assert it is restored and the gallery id forwarded |
 | `--image-search-probe-root <dir> --out <json>` | Windowless check of the application image-search service chain (requires an empty directory) |
 | `--bookmark-probe-root <dir> --out <json>` | Windowless check of bookmark import/export compatibility (requires an empty directory) |
-| `--manga-translation-worker <PNG> <model-dir> <native-dir> <model-id> <target-language-id>` | Internal windowless reader worker. It supports Japanese-to-Simplified-Chinese candidates. Requests for retired general-purpose models exit with code 3 |
+| `--manga-translation-worker <PNG> <model-dir> <native-dir> <model-id> zh-CN` | Internal windowless reader worker. Requests for retired models or other target languages exit with code 3 |
 | `--verbose` | More detailed diagnostics |
 
 Examples:
@@ -287,7 +287,7 @@ Inside the image-index directory, `features.db` stores deduplicated features and
 
 ### Local Manga Translation Backend
 
-The general-purpose Hy-MT2 1.8B and 7B models are retired. Settings offers JMangaTranslator-Fast v1 on CPU through ONNX, plus two GPU trial options, the Hy-MT2 manga fine-tune and the Qwen2.5 7B subtitle fine-tune. JMangaTranslator-Fast weights are for non-commercial use and downloaded on demand after you accept their license. Select a candidate and Simplified Chinese, then prepare its weights. Existing preferences and model files stay in place. After obtaining access from the publisher, download the Qwen3 4B or 8B weights manually and run `--manga-translation-worker --evaluate <TSV> <model-dir> <native-dir> <model-id>`. See [deployment and commands](docs/MODEL_DEPLOYMENT.md) and the [benchmark report](docs/BENCHMARK_REPORT.md).
+In Local Model, select JMangaTranslator-Fast v1 or the Hy-MT2 manga fine-tune, then prepare its weights. Both translate Japanese into Simplified Chinese. JMangaTranslator-Fast weights are for non-commercial use and download on demand after you accept their license. If you previously selected a retired model, choose a supported model. Existing weights stay on disk. To reproduce historical evaluations with weights already obtained, run `--manga-translation-worker --evaluate <TSV> <model-dir> <native-dir> <model-id>`. See [deployment and commands](docs/MODEL_DEPLOYMENT.md) and the [benchmark report](docs/BENCHMARK_REPORT.md).
 
 ## 🧪 Tests and Verification
 

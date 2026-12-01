@@ -81,14 +81,14 @@ public sealed class ReaderAutoTranslationTests
             first.Completion.SetResult(Response("上一页迟到"));
             Assert.Empty(page.ViewModel.TranslationText);
 
-            fixture.Services.SaveTranslationLanguage(MangaTranslationLanguageOption.Resolve("en"));
+            fixture.Services.SaveTranslationModel(MangaTranslationModelOption.Find(MangaTranslationModelOption.HyMangaId)!);
             Assert.True(current.Token.IsCancellationRequested);
             var changed = await fixture.Requests.Reader.ReadAsync(deadline.Token);
             Assert.Equal(current.Image, changed.Image);
             current.Completion.SetResult(Response("旧配置迟到"));
-            changed.Completion.SetResult(Response("Current page", "en"));
+            changed.Completion.SetResult(Response("当前页译文"));
             await WaitForAsync(() => page.ViewModel.ActiveTranslationOverlay is not null, deadline.Token);
-            Assert.Contains("Current page", page.ViewModel.TranslationText);
+            Assert.Contains("当前页译文", page.ViewModel.TranslationText);
             Assert.DoesNotContain("迟到", page.ViewModel.TranslationText);
         }
         finally { window.Close(); }
@@ -178,54 +178,21 @@ public sealed class ReaderAutoTranslationTests
     }
 
     [AvaloniaFact]
-    public async Task ExplicitSceneRetryDoesNotLeakToOtherPagesOrCpuModels()
+    public async Task RetiredSceneModelCannotRunAContextRetry()
     {
         using var fixture = new Fixture();
-        fixture.Services.SaveTranslationModel(MangaTranslationModelOption.Find("qwen3-4b-context")!);
+        fixture.Services.Settings.MangaTranslationModelId = MangaTranslationModelOption.QwenContextId;
         using var page = fixture.CreateReader();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        var image = new ReaderTranslationImage("page.png", 10, DateTime.UnixEpoch);
-
-        page.ViewModel.TranslationScene = "  场景在车站  ";
-        var first = page.ViewModel.RetryTranslationWithSceneAsync(image);
-        Request retry = await fixture.Requests.Reader.ReadAsync(timeout.Token);
-        Assert.Equal(1, retry.Context.Page);
-        Assert.Equal("场景在车站", retry.Context.Scene);
-        var scoped = Response("译文");
-        scoped.Regions[0] = scoped.Regions[0] with
-        {
-            ContextSources = MangaTranslationContextSources.Scene | MangaTranslationContextSources.PreviousPage,
-        };
-        retry.Completion.SetResult(scoped);
-        await first.WaitAsync(timeout.Token);
-        Assert.NotNull(page.ViewModel.ActiveTranslationOverlay);
-        Assert.Contains("上一相邻页对白、本页手填场景", page.ViewModel.TranslationText);
-        Assert.DoesNotContain("场景在车站", page.ViewModel.TranslationText);
-
-        page.ViewModel.TranslationScene = "";
-        Assert.True(page.ViewModel.CanRetryWithTranslationScene);
-        var cleared = page.ViewModel.RetryTranslationWithSceneAsync(image);
-        Request repeat = await fixture.Requests.Reader.ReadAsync(timeout.Token);
-        Assert.Null(repeat.Context.Scene);
-        Assert.Equal(retry.Context.Reader, repeat.Context.Reader);
-        repeat.Completion.SetResult(Response("新译文"));
-        await cleared.WaitAsync(timeout.Token);
-
-        page.ViewModel.TranslationScene = "另一份场景说明";
-        page.ViewModel.NextPageCommand.Execute(null);
-        Assert.Empty(page.ViewModel.TranslationScene);
-        var next = page.ViewModel.TranslateCurrentPageAsync(image);
-        Request second = await fixture.Requests.Reader.ReadAsync(timeout.Token);
-        Assert.Equal(2, second.Context.Page);
-        Assert.Null(second.Context.Scene);
-        second.Completion.SetResult(Response("第二页"));
-        await next.WaitAsync(timeout.Token);
-
-        fixture.Services.SaveTranslationModel(MangaTranslationModelOption.Find(MangaTranslationModelOption.JMangaId)!);
         Assert.False(page.ViewModel.SupportsTranslationScene);
-        page.ViewModel.TranslationScene = "不会送给单气泡模型";
+        page.ViewModel.TranslationScene = "场景在车站";
         Assert.False(page.ViewModel.CanRetryWithTranslationScene);
+
+        var image = new ReaderTranslationImage("page.png", 10, DateTime.UnixEpoch);
+        await page.ViewModel.RetryTranslationWithSceneAsync(image);
+        Assert.False(fixture.Requests.Reader.TryRead(out _));
+
+        fixture.Services.SaveTranslationModel(MangaTranslationModelOption.Find(MangaTranslationModelOption.HyMangaId)!);
+        Assert.False(page.ViewModel.SupportsTranslationScene);
     }
 
     private static async Task WaitForAsync(Func<bool> predicate, CancellationToken token)
@@ -233,8 +200,8 @@ public sealed class ReaderAutoTranslationTests
         while (!predicate()) await Task.Delay(10, token);
     }
 
-    private static MangaTranslationResponse Response(string text, string language = "zh-CN") =>
-        new(1, 160, 240, "fixture", "fixture", [new("原文", text, 8, 8, 80, 72)]) { TargetLanguage = language };
+    private static MangaTranslationResponse Response(string text) =>
+        new(1, 160, 240, "fixture", "fixture", [new("原文", text, 8, 8, 80, 72)]) { TargetLanguage = "zh-CN" };
 
     private sealed record Request(ReaderTranslationImage Image, MangaTranslationPageContext Context, CancellationToken Token,
         TaskCompletionSource<MangaTranslationResponse> Completion);

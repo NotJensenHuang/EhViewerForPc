@@ -65,11 +65,7 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
 
     public ReaderViewModel(AppServices services, IReaderSource source, int? initialPageNumber = null)
         : this(services, source, initialPageNumber, translatePage: null,
-            () =>
-            {
-                MangaTranslationPreferences preferences = services.GetMangaTranslationPreferences();
-                return preferences.Model?.Supports(preferences.Language) == true;
-            })
+            () => services.GetMangaTranslationPreferences().Model is not null)
     {
     }
 

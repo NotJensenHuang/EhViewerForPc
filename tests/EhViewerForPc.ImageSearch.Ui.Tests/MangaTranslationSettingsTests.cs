@@ -1,8 +1,13 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using EhViewerForPc.Core.Models;
 using EhViewerForPc.Core.Storage;
 using EhViewerForPc.Services;
 using EhViewerForPc.ViewModels;
+using EhViewerForPc.Views;
 using Xunit;
 
 namespace EhViewerForPc.ImageSearch.Ui.Tests;
@@ -31,15 +36,18 @@ public sealed class MangaTranslationSettingsTests
             Path.Combine(LayoutRoot, name), [Path.Combine(LayoutRoot, "Comics"), Path.Combine(LayoutRoot, "Downloads")]));
     }
 
-    [AvaloniaFact]
-    public async Task RetiredModelStaysInSettingsButCannotBeSelectedOrInstalled()
+    [AvaloniaTheory]
+    [InlineData("hy-mt2-7b")]
+    [InlineData("qwen3-4b-context")]
+    [InlineData("qwen2.5-7b-ja2zh")]
+    public async Task RetiredModelStaysInSettingsButCannotBeSelectedOrInstalled(string retiredModel)
     {
         using var fixture = new SettingsFixture();
-        fixture.Services.Settings.MangaTranslationModelId = "hy-mt2-7b";
+        fixture.Services.Settings.MangaTranslationModelId = retiredModel;
         using var viewModel = new MangaTranslationSettingsViewModel(fixture.Services);
         Assert.Null(viewModel.SelectedModel);
-        Assert.Contains(viewModel.Models, model => model.Id == "hy-mt2-manga-zh-hans");
-        Assert.DoesNotContain(viewModel.Models, model => model.Id is "hy-mt2-1.8b" or "hy-mt2-7b");
+        Assert.Equal([MangaTranslationModelOption.JMangaId, MangaTranslationModelOption.HyMangaId],
+            viewModel.Models.Select(model => model.Id).ToArray());
         Assert.False(viewModel.CanInstall);
         await viewModel.CheckResourcesAsync();
         Assert.Contains("选择", viewModel.OperationStatus);
@@ -50,32 +58,44 @@ public sealed class MangaTranslationSettingsTests
             fixture.Services.MangaTranslation.TranslateAsync(default, TestContext.Current.CancellationToken));
         Assert.True(unavailable.RequiresSetup);
         Assert.Equal(MangaTranslationBackendService.NoTranslationModelMessage, unavailable.Message);
-        Assert.Equal("zh-CN", viewModel.SelectedTargetLanguage.Id);
-
-        int changes = 0;
-        fixture.Services.TranslationPreferencesChanged += (_, _) => changes++;
-        viewModel.SelectedTargetLanguage = viewModel.TargetLanguages.Single(language => language.Id == "en");
-        var snapshot = fixture.Services.GetMangaTranslationPreferences();
-        using var reopened = new MangaTranslationSettingsViewModel(fixture.Services);
-        Assert.Equal(snapshot.Model, reopened.SelectedModel);
-        Assert.Equal(snapshot.Language, reopened.SelectedTargetLanguage);
-        Assert.Equal(1, changes);
-        Assert.Equal("hy-mt2-7b", fixture.Services.Settings.MangaTranslationModelId);
-        Assert.Equal("en", fixture.Services.Settings.MangaTranslationTargetLanguage);
+        Assert.Equal(retiredModel, fixture.Services.Settings.MangaTranslationModelId);
     }
 
     [AvaloniaFact]
     public async Task SelectingCpuModelExposesItsLicenseAndDoesNotPrepareAutomatically()
     {
-        using var fixture = new SettingsFixture();
+        using var fixture = new SettingsFixture(writeLegacyLanguage: true);
         using var viewModel = new MangaTranslationSettingsViewModel(fixture.Services);
         viewModel.SelectedModel = viewModel.Models.Single(model => model.Id == MangaTranslationModelOption.JMangaId);
         Assert.True(viewModel.RequiresNonCommercialLicense);
         Assert.Contains("同意许可", viewModel.InstallLabel);
-        Assert.Equal("zh-CN", Assert.Single(viewModel.TargetLanguages).Id);
         Assert.Equal(MangaTranslationModelOption.JMangaId, fixture.Services.Settings.MangaTranslationModelId);
         await viewModel.CheckResourcesAsync();
         Assert.False(Directory.Exists(viewModel.ModelDirectory));
+        var error = await Assert.ThrowsAsync<MangaTranslationException>(() =>
+            fixture.Services.MangaTranslation.TranslateAsync(default, TestContext.Current.CancellationToken));
+        Assert.True(error.RequiresSetup);
+        Assert.DoesNotContain("目标语言", error.Message);
+    }
+
+    [AvaloniaFact]
+    public void SettingsPageShowsOnlyTheModelPicker()
+    {
+        using var fixture = new SettingsFixture(writeLegacyLanguage: true);
+        using var viewModel = new MangaTranslationSettingsViewModel(fixture.Services);
+        using var page = new MangaTranslationSettingsPage(viewModel);
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var picker = Assert.Single(page.GetVisualDescendants().OfType<ComboBox>());
+            Assert.Equal("MangaTranslation.Model", AutomationProperties.GetAutomationId(picker));
+            Assert.Equal([MangaTranslationModelOption.JMangaId, MangaTranslationModelOption.HyMangaId],
+                picker.Items.Cast<MangaTranslationModelOption>().Select(model => model.Id).ToArray());
+            Assert.Null(picker.SelectedItem);
+        }
+        finally { window.Close(); }
     }
 
     [AvaloniaFact]
@@ -147,7 +167,7 @@ public sealed class MangaTranslationSettingsTests
         private readonly string _root;
         public AppServices Services { get; }
 
-        public SettingsFixture()
+        public SettingsFixture(bool writeLegacyLanguage = false)
         {
             var current = new DirectoryInfo(AppContext.BaseDirectory);
             while (current is not null && !File.Exists(Path.Combine(current.FullName, "EhViewerForPc.slnx")))
@@ -161,6 +181,11 @@ public sealed class MangaTranslationSettingsTests
             settings.Download.AddAsSource = false;
             settings.MangaTranslationModelDirectory = Path.Combine(_root, "models");
             Assert.True(new SettingsStore(paths).Save(settings, out _));
+            if (writeLegacyLanguage)
+            {
+                string json = File.ReadAllText(paths.SettingsFile);
+                File.WriteAllText(paths.SettingsFile, json.Insert(json.IndexOf('{') + 1, "\"mangaTranslationTargetLanguage\":\"en\","));
+            }
             Services = AppServices.Initialize(paths);
         }
 
