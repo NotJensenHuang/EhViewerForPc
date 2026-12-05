@@ -26,6 +26,7 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
     private int _bufferEnd;
     private volatile int _vulkanFailure = -1;
     private (MangaInferenceStage Stage, MangaExecutionProvider Provider)? _activeStage;
+    private bool _concurrentPreparation;
     private bool _usable = true;
     private MangaTranslationPageContext _lastDeliveredPage;
     private CancellationToken _lastDeliveredToken;
@@ -51,6 +52,7 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
     {
         token.ThrowIfCancellationRequested();
         _activeStage = null;
+        _concurrentPreparation = false;
         _vulkanFailure = -1;
         if (restored?.Token.IsCancellationRequested == true) restored = null;
         try
@@ -201,6 +203,9 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
         }
         token.ThrowIfCancellationRequested();
         int status = _process.ExitCode;
+        // 同时有 DirectML 准备和 OCR 时，原生退出无法可靠归因。串行重试保留原设备。
+        if (status != 0 && _concurrentPreparation)
+            return new MangaWorkerRecoveryException(recoverOnCpu: null);
         if (_activeStage is { } active && active.Provider != MangaExecutionProvider.Cpu)
         {
             bool directMlLost = active.Provider == MangaExecutionProvider.DirectMl &&
@@ -259,7 +264,8 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
 
     private async Task<string> ReadResponseFrameAsync()
     {
-        for (int count = 0; ; count++)
+        bool preparationReported = false;
+        for (int count = 0; ;)
         {
             string frame = await ReadFrameAsync().ConfigureAwait(false);
             if (!frame.StartsWith("p ", StringComparison.Ordinal))
@@ -268,11 +274,20 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
                 return frame;
             }
 
-            if (count == 8 || frame.Length != 5 || frame[3] != ' ' ||
+            if (frame == "p jmanga" && _resources.Model.IsJmanga && !preparationReported &&
+                _activeStage?.Stage != MangaInferenceStage.Translation)
+            {
+                preparationReported = true;
+                _concurrentPreparation = true;
+                continue;
+            }
+
+            if (++count > 8 || frame.Length != 5 || frame[3] != ' ' ||
                 !MangaTranslationWorker.TryParseStage(frame.AsSpan(2, 1), out MangaInferenceStage stage) ||
                 frame[4] is < '0' or > '2')
                 throw MangaTranslationService.InvalidResponse();
             _activeStage = (stage, (MangaExecutionProvider)(frame[4] - '0'));
+            if (stage == MangaInferenceStage.Translation) _concurrentPreparation = false;
         }
     }
 

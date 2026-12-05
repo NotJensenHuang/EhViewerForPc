@@ -172,13 +172,52 @@ public sealed class MangaTranslationWorkerTests
         Assert.Equal(2, decoded.RawDetections.Length);
         Assert.Equal(page.RawDetections[1].Polygon, decoded.RawDetections[1].Polygon);
         Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
-            json.Replace("\"schemaVersion\":3", "\"schemaVersion\":2", StringComparison.Ordinal), 80, 80));
+            json.Replace("\"schemaVersion\":4", "\"schemaVersion\":3", StringComparison.Ordinal), 80, 80));
         Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
             json.Replace("\"provider\":2", "\"provider\":0", StringComparison.Ordinal), 80, 80));
         Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
             json.Replace("[1,2]", "[1,3]", StringComparison.Ordinal), 80, 80));
         Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
             json.Replace("""{"x":5,"y":6}""", """{"x":80,"y":6}"""), 80, 80));
+    }
+
+    [Fact]
+    public void SoundOnlyResponseKeepsTheOriginalAndRejectsInconsistentTranslationOrBubbleEvidence()
+    {
+        MangaOcrPoint[] bounds = [new(5, 5), new(25, 5), new(25, 40), new(5, 40)];
+        var sound = new MangaOcrObservation(1, bounds, 0.91f, "ガタンッ！",
+            MangaOcrDirection.Vertical, MangaOcrReview.None)
+        {
+            OriginalDetectionIds = [1],
+            IsOutsideBubbleSoundEffect = true,
+        };
+        var response = new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 80, 80, [])
+        {
+            RawDetections = [new(1, bounds, .91f)],
+            OcrObservations = [sound],
+            Execution =
+            [
+                new(MangaInferenceStage.Detection, MangaExecutionProvider.DirectMl, null, 4, null),
+                new(MangaInferenceStage.Recognition, MangaExecutionProvider.Vulkan, null, 6, null),
+                new(MangaInferenceStage.Bubble, MangaExecutionProvider.DirectMl, null, 5, null),
+            ]
+        };
+
+        var parsed = Parse(response);
+        Assert.Empty(parsed.Regions);
+        var observation = Assert.Single(parsed.OcrObservations);
+        Assert.Equal(sound.Text, observation.Text);
+        Assert.False(observation.RequiresReview);
+        Assert.True(observation.IsOutsideBubbleSoundEffect);
+        Assert.Throws<MangaTranslationException>(() => Parse(response with { Execution = response.Execution[..^1] }));
+        Assert.Throws<MangaTranslationException>(() => Parse(response with { OcrObservations = [sound with { BubbleInstanceId = 1 }] }));
+        Assert.Throws<MangaTranslationException>(() => Parse(response with
+        {
+            Regions = [new(sound.Text, "", 5, 5, 20, 35) { Id = 1, SourceRegionIds = [1] }]
+        }));
+
+        static MangaTranslationResponse Parse(MangaTranslationResponse value) => MangaTranslationService.ParseResponse(
+            JsonSerializer.Serialize(value, MangaTranslationJsonContext.Default.MangaTranslationResponse), value.Width, value.Height);
     }
 
     [Fact]
@@ -198,7 +237,7 @@ public sealed class MangaTranslationWorkerTests
         Assert.Equal(MangaTranslationRegionReview.None, MangaTranslationWorker.ReviewOutput("…", "……"));
     }
 
-    private const string BlankResponse = """{"schemaVersion":3,"width":3,"height":4,"execution":[{"stage":0,"provider":1,"milliseconds":1}],"regions":[]}""";
+    private const string BlankResponse = """{"schemaVersion":4,"width":3,"height":4,"execution":[{"stage":0,"provider":1,"milliseconds":1}],"regions":[]}""";
 
     [Fact]
     public async Task ProtocolProcessesTwoPagesAndRejectsInvalidJson()
@@ -330,13 +369,26 @@ public sealed class MangaTranslationWorkerTests
         Assert.False(connection.IsUsable);
     }
 
+    [Fact]
+    public async Task NativeExitDuringConcurrentPreparationRestartsWithoutDowngrading()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using var connection = ConnectWorker(
+            "[void][Console]::ReadLine(); [Console]::Write('p 0 1' + [char]10 + 'p jmanga' + [char]10 + 'p 1 2' + [char]10); " +
+            "[Console]::Error.WriteLine('ggml_vulkan: device lost on fixture'); [Environment]::Exit(-1073741819)",
+            MangaTranslationModelOption.Find(MangaTranslationModelOption.JMangaId));
+        var failure = await Assert.ThrowsAsync<MangaWorkerRecoveryException>(
+            () => connection.TranslateAsync("page.png", 3, 4, token));
+        Assert.Null(failure.RecoverOnCpu);
+        Assert.False(connection.IsUsable);
+    }
+
     private static MangaTranslationModelOption TestModel { get; } = new("test-model", "Test model", "test.gguf", 1);
 
-    private static MangaTranslationConnection ConnectWorker(string script)
+    private static MangaTranslationConnection ConnectWorker(string script, MangaTranslationModelOption? model = null)
     {
-        var model = TestModel;
         return new MangaTranslationConnection(WorkerProcess(script),
-            new MangaTranslationBackendPaths("runtime", "models", model, "verified"));
+            new MangaTranslationBackendPaths("runtime", "models", model ?? TestModel, "verified"));
     }
 
     private static ProcessStartInfo WorkerProcess(string script)

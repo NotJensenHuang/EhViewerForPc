@@ -101,6 +101,37 @@ public sealed class MangaTranslationSettingsTests
     }
 
     [AvaloniaFact]
+    public async Task SettingsShowWhetherTheOptionalBubbleFilterCanRun()
+    {
+        using var fixture = new SettingsFixture();
+        using var viewModel = new MangaTranslationSettingsViewModel(fixture.Services);
+        using var page = new MangaTranslationSettingsPage(viewModel);
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        try
+        {
+            await viewModel.CheckResourcesAsync();
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(3));
+            while (viewModel.IsBusy) await Task.Delay(10, deadline.Token);
+            var status = Assert.Single(page.GetVisualDescendants().OfType<SelectableTextBlock>(),
+                text => AutomationProperties.GetAutomationId(text) == "MangaTranslation.BubbleModelStatus");
+            Assert.Contains("未启用", status.Text);
+            Assert.Contains("3.75 MB", status.Text);
+            Assert.False(Directory.Exists(viewModel.ModelDirectory));
+
+            Directory.CreateDirectory(viewModel.ModelDirectory);
+            string model = Path.Combine(viewModel.ModelDirectory, "bubblepop.onnx");
+            await File.WriteAllTextAsync(model, "手动文件", TestContext.Current.CancellationToken);
+            await viewModel.CheckResourcesAsync();
+            Assert.Contains("未通过校验", status.Text);
+            Assert.Equal("手动文件", await File.ReadAllTextAsync(model, TestContext.Current.CancellationToken));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public async Task ReportsTheCurrentDownloadAndWaitsForAsyncCancellationBeforeEnablingRetry()
     {
         using var fixture = new SettingsFixture();

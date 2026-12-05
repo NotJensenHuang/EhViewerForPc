@@ -3,21 +3,24 @@
 应用提供 JMangaTranslator-Fast v1 与 Hy-MT2 漫画日中微调，目标语言固定为简体中文。发行包附推理运行库，模型权重按需准备。升级时保留磁盘上的模型文件。当前设备策略和 Windows 实跑结果见[漫画推理默认使用 GPU 与 NativeAOT 验证](漫画推理默认GPU与NativeAOT验证-2026-12-05.md)。
 
 1. 打开「设置 → 界面与阅读 → 漫画翻译」，选择 JMangaTranslator-Fast v1 或 Hy-MT2 漫画日中微调。若之前选过已停用的模型，需要重新选择。
-2. 选择专用本机模型目录，点击「下载并准备模型」。JMangaTranslator-Fast 需点击「同意许可并准备模型」，其权重许可为 CC BY-NC-SA 4.0，仅限非商用。准备过程下载或复用 PP-OCRv6 Manga 检测器、PaddleOCR-VL 1.8 BF16 识别器和所选翻译权重，完成 SHA-256 校验后才设置就绪。升级时重新准备共用资源，保留旧文件，翻译权重校验通过后继续使用。允许取消并保留已完成资源。
+2. 选择专用本机模型目录，点击「下载并准备模型」。JMangaTranslator-Fast 需点击「同意许可并准备模型」，其权重许可为 CC BY-NC-SA 4.0，仅限非商用。准备过程下载或复用 PP-OCRv6 Manga 检测器、PaddleOCR-VL 1.8 BF16 识别器和所选翻译权重，完成 SHA-256 校验后才设置就绪。完成必需资源后，同一次主动操作会尝试补齐约 3.75 MB 的 BubblePop 泡外拟声词过滤资源。已准备过模型时，点击「校验并补齐资源」即可尝试补装。BubblePop 缺失或校验未通过时，设置会提示过滤未启用，必需资源仍可使用。允许取消并保留已完成资源。
 3. 打开静态日文页并点击「翻译本页」。也可在阅读器开启自动翻译。检测、可选 BubblePop 和 JMangaTranslator-Fast 优先使用 DirectML。PaddleOCR-VL 与 Hy-MT2 优先使用 Vulkan。每个阶段遇到 GPU 故障时独立回到 CPU。Windows x64 发行包附原生运行库，无需安装 Python。
 4. 阅读器的执行详情会显示设备、后端、耗时和回退原因。恢复显卡或释放显存后可点「重试 GPU」。模型目录中同名文件校验失败时，应用保留该文件，请使用另一专用目录或自行处理冲突文件。
 
 ## 固定权重
 
-共用 OCR 资源合计 1,819,356,254 字节（约 1.82 GB）。以下文件为模型目录内的相对路径，下载源固定并逐文件校验大小和 SHA-256。离线缓存可放入相同结构的 `models/` 子目录，通过 `EHVIEWER_MANGA_TRANSLATION_ASSET_CACHE` 指向缓存根目录。
+三份必需的共用 OCR 资源合计 1,819,356,254 字节（约 1.82 GB）。以下文件为模型目录内的相对路径，下载源固定并逐文件校验大小和 SHA-256。离线缓存可放入相同结构的 `models/` 子目录，通过 `EHVIEWER_MANGA_TRANSLATION_ASSET_CACHE` 指向缓存根目录。
 
 | 共用资源 | 文件 | 字节数 | 获取渠道 |
 | --- | --- | ---: | --- |
 | PP-OCRv6 Manga v0.3 检测器 | `manga-det-v6.onnx` | 1,816,958 | 首选 HF 镜像，备用为[作者固定发布版本](https://huggingface.co/Kellenok/PP-OCRv6_manga/tree/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a) |
 | PaddleOCR-VL 1.8 BF16 识别器 | `paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf` | 935,768,736 | 首选官方 [ModelScope 固定提交](https://www.modelscope.cn/api/v1/models/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/repo/files?Revision=c4d04eb93b9ddd7f36bac9343710b4419affeb23)，备用为[官方 HF 固定提交](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8-GGUF/tree/59bac6aaac507c161093befc4172bd51e16b4a22) |
 | PaddleOCR-VL 1.8 BF16 视觉投影 | `paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf` | 881,770,560 | 与识别器同版本 |
+| BubblePop 泡外拟声词过滤（可选） | `bubblepop.onnx` | 3,752,020 | [作者固定提交](https://github.com/letmutex/bubble-pop/tree/4d061822eb75994f8d9cc9c610d518654a8e4df0) |
 
 共用资源许可为 Apache-2.0。国内检测镜像和官方 ModelScope GGUF 源均支持 HTTPS 字节区间下载。完整校验值、固定提交和备用下载 URL 见 [backend-assets.tsv](../tools/translation/backend-assets.tsv)。
+
+BubblePop 可随必需权重放进离线缓存的 `models/bubblepop.onnx`。已有通过校验的同名文件可以直接使用。文件冲突时，安装器保留原文件。BubblePop 的可用性会更新工作进程与译文缓存的身份，必需资源的校验回执仍可复用。
 
 ONNX 图使用固定的 ONNX Runtime DirectML 1.23.0 原生包。DirectML 需要可用的 Direct3D 12 硬件显卡。识别和 GGUF 翻译共用 llama.cpp b12650 的 Windows x64 运行库。准备原生资产时从同一个 Vulkan 发行归档提取 mtmd、通用 x64 CPU 和 Haswell CPU 插件。满足 AVX2、FMA、F16C、BMI2 和 SSE4.2 条件时可使用 Haswell 插件。基础 CPU 运行库齐全时，缺少 DirectML、Vulkan 或 Haswell 可选组件仍可准备模型。 [DirectML 运行要求](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html) · [llama.cpp 固定发行包](https://github.com/ggml-org/llama.cpp/releases/tag/b12650)
 

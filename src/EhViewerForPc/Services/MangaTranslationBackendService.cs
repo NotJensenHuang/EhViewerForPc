@@ -90,7 +90,8 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
         string models = GetModelDirectory(configured);
         string? signature = MangaTranslationAssetInstaller.GetModelSignature(models, model);
         return signature is not null && HasModelReceipt(models, signature, model) && HasNativeLibraries()
-            ? new MangaTranslationBackendPaths(NativeDirectory, models, model, signature) : null;
+            ? new MangaTranslationBackendPaths(NativeDirectory, models, model,
+                MangaTranslationAssetInstaller.AddBubbleSignature(models, signature)) : null;
     }
 
     private async Task InstallCoreAsync(string? configured, IProgress<MangaTranslationInstallProgress>? progress,
@@ -113,13 +114,15 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
             Directory.CreateDirectory(staging);
             Directory.CreateDirectory(models);
             string? signature = MangaTranslationAssetInstaller.GetModelSignature(models, model);
+            using var installer = new MangaTranslationAssetInstaller(cache, progress);
             if (signature is null || !HasModelReceipt(models, signature, model))
             {
-                using var installer = new MangaTranslationAssetInstaller(cache, progress);
                 signature = await installer.InstallAsync(models, token, model).ConfigureAwait(false);
                 await WriteModelReceiptAsync(models, signature, staging, token, model).ConfigureAwait(false);
             }
-            progress?.Report(new MangaTranslationInstallProgress("本地识别与翻译模型已就绪。", 1, MangaTranslationInstallStage.Completed));
+            bool bubbleReady = await TryPrepareBubbleModelAsync(installer, models, token).ConfigureAwait(false);
+            progress?.Report(new MangaTranslationInstallProgress(bubbleReady ? "本地识别与翻译模型已就绪。" :
+                "本地识别与翻译模型已就绪，泡外拟声词过滤未启用。", 1, MangaTranslationInstallStage.Completed));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (MangaTranslationException) { throw; }
@@ -136,6 +139,20 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
                 try { Directory.Delete(staging, recursive: true); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
+        }
+    }
+
+    internal static async Task<bool> TryPrepareBubbleModelAsync(MangaTranslationAssetInstaller installer, string models, CancellationToken token)
+    {
+        try
+        {
+            await installer.PrepareBubbleModelAsync(models, token).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is MangaTranslationException or IOException or UnauthorizedAccessException or HttpRequestException)
+        {
+            token.ThrowIfCancellationRequested();
+            return false;
         }
     }
 

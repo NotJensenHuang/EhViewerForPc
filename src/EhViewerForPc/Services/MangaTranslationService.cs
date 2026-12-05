@@ -174,7 +174,8 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             MangaTranslationResponse result = await RunWorkerAsync(snapshot, width, height, resources, context, restored, token)
                 .ConfigureAwait(false);
 
-            if (cacheable && result.Regions.Length > 0 &&
+            if (cacheable && (result.Regions.Length > 0 ||
+                    Array.Exists(result.OcrObservations, static observation => observation.IsOutsideBubbleSoundEffect)) &&
                 Array.TrueForAll(result.Execution, static stage => stage.Fallback is null) &&
                 Array.TrueForAll(result.Regions, static region => region.Review == MangaTranslationRegionReview.None) &&
                 !Array.Exists(result.OcrObservations, static observation => observation.RequiresReview))
@@ -220,7 +221,8 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             if (_worker is null)
             {
                 _worker = new MangaTranslationConnection(MangaTranslationWorker.CreateStartInfo(snapshot, resources,
-                    persistent: true, recoverOnCpu: retries.CpuStages), resources);
+                    persistent: true, recoverOnCpu: retries.CpuStages, allowConcurrentPreparation: retries.AllowConcurrentPreparation),
+                    resources);
                 _workerReader = context.Reader;
                 _workerIdleTimeout = CpuIdleTimeout;
             }
@@ -313,7 +315,8 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
                 observation.OriginalDetectionIds.Length > result.RawDetections.Length ||
                 (result.RawDetections.Length > 0 && observation.OriginalDetectionIds.Length == 0) ||
                 !(observation.DetectionConfidence is >= 0 and <= 1) ||
-                !Enum.IsDefined(observation.Direction) || !HasValidObservationReview(observation))
+                !Enum.IsDefined(observation.Direction) || !HasValidObservationReview(observation) ||
+                (observation.IsOutsideBubbleSoundEffect && (observation.BubbleInstanceId is not null || observation.RequiresReview)))
                 throw InvalidResponse();
             foreach (int id in observation.OriginalDetectionIds)
                 if (id < 1 || id > result.RawDetections.Length) throw InvalidResponse();
@@ -328,7 +331,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             foreach (int id in region.SourceRegionIds)
             {
                 if (id < 1 || id > result.OcrObservations.Length || usedRegionIds[id - 1] ||
-                    result.OcrObservations[id - 1].RequiresReview)
+                    result.OcrObservations[id - 1].RequiresReview || result.OcrObservations[id - 1].IsOutsideBubbleSoundEffect)
                     throw InvalidResponse();
                 usedRegionIds[id - 1] = true;
             }
@@ -373,7 +376,8 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         bool HasStage(MangaInferenceStage stage) => (seen & (1 << (int)stage)) != 0;
         return HasStage(MangaInferenceStage.Detection) &&
             (HasStage(MangaInferenceStage.Recognition) == (response.OcrObservations.Length != 0)) &&
-            (!HasStage(MangaInferenceStage.Bubble) || response.OcrObservations.Length > 1) &&
+            (HasStage(MangaInferenceStage.Bubble) ? response.OcrObservations.Length > 0 :
+                !Array.Exists(response.OcrObservations, static observation => observation is { IsOutsideBubbleSoundEffect: true })) &&
             (HasStage(MangaInferenceStage.Translation) ? response.Regions.Length != 0 :
                 Array.TrueForAll(response.Regions, static region => region.TranslatedText.Length == 0));
     }
@@ -525,7 +529,7 @@ internal enum MangaTranslationContextSources
 
 internal sealed record MangaTranslationResponse(int SchemaVersion, int Width, int Height, MangaTranslationRegion[] Regions)
 {
-    internal const int CurrentSchemaVersion = 3;
+    internal const int CurrentSchemaVersion = 4;
 
     public MangaStageExecution[] Execution { get; init; } = [];
 

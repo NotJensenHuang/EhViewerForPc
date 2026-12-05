@@ -218,7 +218,8 @@ public sealed partial class ReaderViewModel
             _usedTranslationScene = scene is not null;
             UpdateTranslationExecution(result);
             int reviewCount = result.OcrObservations.Count(static observation => observation.RequiresReview);
-            if (result.Regions.Length == 0 && reviewCount == 0)
+            int skippedEffects = result.OcrObservations.Count(static observation => observation.IsOutsideBubbleSoundEffect);
+            if (result.Regions.Length == 0 && reviewCount == 0 && skippedEffects == 0)
             {
                 TranslationText = "";
                 TranslationStatus = "本页未识别到文字。";
@@ -273,8 +274,13 @@ public sealed partial class ReaderViewModel
 
             foreach (MangaOcrObservation observation in result.OcrObservations)
             {
-                if (!observation.RequiresReview) continue;
+                if (!observation.RequiresReview && !observation.IsOutsideBubbleSoundEffect) continue;
                 if (text.Length > 0) text.AppendLine().AppendLine();
+                if (observation.IsOutsideBubbleSoundEffect)
+                {
+                    text.AppendLine(observation.Text).Append("泡外音效，已跳过翻译。");
+                    continue;
+                }
                 MangaOcrPoint point = observation.Polygon[0];
                 text.Append("待核对 #").Append(observation.Id)
                     .Append(" · 位置 ").Append((int)point.X).Append(", ").Append((int)point.Y)
@@ -309,6 +315,8 @@ public sealed partial class ReaderViewModel
             {
                 TranslationStatus = reviewCount > 0
                     ? $"有 {reviewCount} 个识别区块待核对。"
+                    : skippedEffects > 0 && result.Regions.Length == 0
+                    ? $"本页 {skippedEffects} 个泡外音效已跳过翻译。"
                     : translatedCount > 0
                     ? $"已翻译 {translatedCount} 个区块"
                     : "本页未生成可显示的译文，可核对下方的识别结果。";

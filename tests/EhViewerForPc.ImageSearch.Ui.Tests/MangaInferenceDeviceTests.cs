@@ -118,9 +118,11 @@ public sealed class MangaInferenceDeviceTests
 
         Assert.True(budget.TrySchedule(recognition));
         Assert.True(budget.TrySchedule(translation));
+        Assert.True(budget.AllowConcurrentPreparation);
         Assert.False(budget.TrySchedule(recognition));
         Assert.False(budget.TrySchedule(translation));
         Assert.True(budget.TrySchedule(null));
+        Assert.False(budget.AllowConcurrentPreparation);
         Assert.False(budget.TrySchedule(null));
 
         Assert.Equal(MangaGpuFailure.DeviceLost, MangaWorkerRecoveryBudget.FailureFor(budget.CpuStages, MangaInferenceStage.Recognition));

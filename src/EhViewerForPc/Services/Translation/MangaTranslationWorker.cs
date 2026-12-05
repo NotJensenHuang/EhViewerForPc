@@ -20,13 +20,15 @@ internal static class MangaTranslationWorker
     public const int TranslationFailed = 6;
     internal const int Canceled = 7;
     private const string DeviceRecoveryVariable = "EHVIEWER_MANGA_WORKER_DEVICE_RECOVERY";
+    private const string SerialPreparationVariable = "EHVIEWER_MANGA_WORKER_SERIAL_PREPARATION";
     internal const string SessionMode = "--session";
     internal const string TargetLanguage = "zh-CN";
     private const int MaxReferenceCharacters = 512;
     internal static readonly UTF8Encoding PipeEncoding = new(false, true);
 
     internal static ProcessStartInfo CreateStartInfo(string snapshot, MangaTranslationBackendPaths resources,
-        bool persistent = false, IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu = null)
+        bool persistent = false, IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu = null,
+        bool allowConcurrentPreparation = true)
     {
         string executable = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "EhViewerForPc.exe");
         var start = new ProcessStartInfo(executable)
@@ -42,6 +44,9 @@ internal static class MangaTranslationWorker
         // llama.cpp 的显式设备环境变量会绕过软件 Vulkan 设备的默认过滤。
         start.Environment.Remove("GGML_VK_VISIBLE_DEVICES");
         start.Environment.Remove(DeviceRecoveryVariable);
+        start.Environment.Remove(SerialPreparationVariable);
+        if (persistent && !allowConcurrentPreparation)
+            start.Environment[SerialPreparationVariable] = "1";
         if (persistent && recoverOnCpu is { Count: > 0 })
             start.Environment[DeviceRecoveryVariable] = string.Join(',',
                 recoverOnCpu.Select(item => FormattableString.Invariant($"{(int)item.Key}:{(int)item.Value}")));
@@ -78,7 +83,8 @@ internal static class MangaTranslationWorker
 
         IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu = persistent
             ? ReadDeviceRecovery(Environment.GetEnvironmentVariable(DeviceRecoveryVariable)) : null;
-        using var session = new InferenceSession(models, native, model, recoverOnCpu);
+        bool prepareConcurrently = persistent && Environment.GetEnvironmentVariable(SerialPreparationVariable) != "1";
+        using var session = new InferenceSession(models, native, model, recoverOnCpu, prepareConcurrently);
         if (persistent) return RunSessionAsync(session).GetAwaiter().GetResult();
         int code;
         MangaTranslationResponse? response;
@@ -145,6 +151,10 @@ internal static class MangaTranslationWorker
                 var execution = new MangaPageExecution((stage, provider) =>
                 {
                     output.WriteLine(FormattableString.Invariant($"p {(int)stage} {(int)provider}"));
+                    output.Flush();
+                }, () =>
+                {
+                    output.WriteLine("p jmanga");
                     output.Flush();
                 });
                 try
@@ -260,7 +270,7 @@ internal static class MangaTranslationWorker
         bool UsePriorPage, string? RestoredSummary);
 
     private sealed class InferenceSession(string models, string native, MangaTranslationModelOption model,
-        IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu) : IDisposable
+        IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu, bool prepareConcurrently) : IDisposable
     {
         private readonly bool _timings = Environment.GetEnvironmentVariable("EHVIEWER_MANGA_TRANSLATION_TIMINGS") == "1";
         private MangaOcr.Engine? _ocr;
@@ -270,11 +280,20 @@ internal static class MangaTranslationWorker
         private readonly MangaInferenceSlot<JMangaTranslator> _jManga = new(MangaInferenceStage.Translation,
             MangaDevicePolicy.PreferredProvider(MangaInferenceStage.Translation, model.IsJmanga), static item => item.GpuName,
             initialFallback: MangaWorkerRecoveryBudget.FailureFor(recoverOnCpu, MangaInferenceStage.Translation));
+        private readonly MangaJmangaPreparation? _preparation = prepareConcurrently && model.IsJmanga
+            ? new(native, Path.Combine(models, MangaTranslationModelOption.JMangaDirectory)) : null;
         private DialoguePage _latest;
         private DialoguePage _older;
 
         internal int Infer(string image, MangaPageExecution execution, CancellationToken token, out MangaTranslationResponse? response,
             MangaTranslationPageContext context = default, bool usePriorPage = false, string? restoredSummary = null)
+        {
+            try { return InferPage(image, execution, token, out response, context, usePriorPage, restoredSummary); }
+            finally { _preparation?.AbandonUnused(); }
+        }
+
+        private int InferPage(string image, MangaPageExecution execution, CancellationToken token, out MangaTranslationResponse? response,
+            MangaTranslationPageContext context, bool usePriorPage, string? restoredSummary)
         {
             response = null;
             if (!IsLocalImage(image)) return InvalidImage;
@@ -286,7 +305,12 @@ internal static class MangaTranslationWorker
             {
                 token.ThrowIfCancellationRequested();
                 _ocr ??= new MangaOcr.Engine(models, native, recoverOnCpu: recoverOnCpu);
-                ocr = _ocr.Read(image, execution, token);
+                Action? prepareTranslation = null;
+                if (_preparation is { IsReleasing: true })
+                    execution.ReportConcurrentPreparation();
+                else if (_preparation is not null && _jManga.Session is null && _jManga.CanTryGpu)
+                    prepareTranslation = () => _preparation.Start(token, execution.ReportConcurrentPreparation);
+                ocr = _ocr.Read(image, execution, token, prepareTranslation);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -312,7 +336,7 @@ internal static class MangaTranslationWorker
                 {
                     string directory = Path.Combine(models, MangaTranslationModelOption.JMangaDirectory);
                     response = BuildResponse(ocr, text => _jManga.Run(execution,
-                        useGpu => JMangaTranslator.Load(native, directory, useGpu, token),
+                        useGpu => _preparation?.Load(useGpu, token) ?? JMangaTranslator.Load(native, directory, useGpu, token),
                         translator =>
                         {
                             MarkTranslationReady();
@@ -407,11 +431,15 @@ internal static class MangaTranslationWorker
 
         public void Dispose()
         {
-            try { _translator.Dispose(); }
+            try { _preparation?.Dispose(); }
             finally
             {
-                try { _jManga.Dispose(); }
-                finally { _ocr?.Dispose(); }
+                try { _translator.Dispose(); }
+                finally
+                {
+                    try { _jManga.Dispose(); }
+                    finally { _ocr?.Dispose(); }
+                }
             }
         }
     }

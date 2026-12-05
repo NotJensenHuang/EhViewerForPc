@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Security.Cryptography;
 
 namespace EhViewerForPc.Services;
 
@@ -8,29 +7,12 @@ internal static partial class MangaOcr
     // 作者 ONNX 的固定输入是按比例缩放并补白后的灰度 NHWC 张量。
     private static class BubblePop
     {
-        private const string FileName = "bubblepop.onnx";
-        private const string Sha256 = "6a3973677f55b4cac1618714e0565af5f41c9a2158068353abd98e115de4e319";
         private const int ModelWidth = 768;
         private const int ModelHeight = 1024;
         private const int PixelCount = ModelWidth * ModelHeight;
 
-        internal static string? GetVerifiedModelPath(string modelDirectory)
-        {
-            string path = Path.Combine(modelDirectory, FileName);
-            try
-            {
-                if (!MangaTranslationBackendService.IsLocalFile(path, 3_752_020)) return null;
-                using FileStream file = File.OpenRead(path);
-                return Convert.ToHexString(SHA256.HashData(file)).Equals(Sha256, StringComparison.OrdinalIgnoreCase) ? path : null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-        }
-
-        internal static int?[] FindMemberships(MangaOcrOrt.Session session, ImagePixels image,
-            List<MangaOcrRegion> regions, CancellationToken token)
+        internal static BubbleRegionEvidence[] FindEvidence(MangaOcrOrt.Session session, ImagePixels image,
+            List<MangaOcrRegion> regions, bool checkAllBackgrounds, CancellationToken token)
         {
             int imageWidth = image.Width;
             int imageHeight = image.Height;
@@ -57,15 +39,15 @@ internal static partial class MangaOcr
                 }
 
                 return session.RunGrayscaleImage(input, ModelWidth, ModelHeight,
-                    (logits, shape) => ReadMemberships(logits, shape, placement, regions, imageWidth, imageHeight, token), token);
+                    (logits, shape) => ReadEvidence(logits, shape, placement, regions, imageWidth, imageHeight, checkAllBackgrounds, token), token);
             }
             finally { ArrayPool<float>.Shared.Return(buffer); }
         }
 
         private static float Normalize(int gray) => (gray / 255f - 0.449f) / 0.226f;
 
-        private static int?[] ReadMemberships(ReadOnlySpan<float> logits, ReadOnlySpan<long> shape, Bounds placement,
-            List<MangaOcrRegion> regions, int imageWidth, int imageHeight, CancellationToken token)
+        private static BubbleRegionEvidence[] ReadEvidence(ReadOnlySpan<float> logits, ReadOnlySpan<long> shape, Bounds placement,
+            List<MangaOcrRegion> regions, int imageWidth, int imageHeight, bool checkAllBackgrounds, CancellationToken token)
         {
             if (shape is not [1, ModelHeight, ModelWidth, 3] || logits.Length != PixelCount * 3)
                 throw new InvalidOperationException("气泡模型输出张量尺寸不符。");
@@ -111,10 +93,16 @@ internal static partial class MangaOcr
                     }
                 }
 
-                var memberships = new int?[regions.Count];
+                var evidence = new BubbleRegionEvidence[regions.Count];
                 for (int i = 0; i < regions.Count; i++)
-                    memberships[i] = MatchRegion(labels, accepted, placement, regions[i], imageWidth, imageHeight);
-                return memberships;
+                {
+                    MangaOcrRegion region = regions[i];
+                    int? instance = MatchRegion(labels, accepted, placement, region, imageWidth, imageHeight);
+                    bool clearBackground = instance is null && accepted.Count > 0 && (checkAllBackgrounds || IsClearSoundEffect(region.Text)) &&
+                        HasClearBackground(logits, placement, region, imageWidth, imageHeight, token);
+                    evidence[i] = new BubbleRegionEvidence(instance, clearBackground);
+                }
+                return evidence;
             }
             finally
             {
@@ -152,5 +140,31 @@ internal static partial class MangaOcr
         }
 
         private static double Sigmoid(float logit) => 1.0 / (1.0 + Math.Exp(-logit));
+
+        private static bool HasClearBackground(ReadOnlySpan<float> logits, Bounds placement, MangaOcrRegion region,
+            int imageWidth, int imageHeight, CancellationToken token)
+        {
+            double scaleX = (double)placement.Width / imageWidth;
+            double scaleY = (double)placement.Height / imageHeight;
+            int margin = Math.Max(6, (int)Math.Ceiling(Math.Min(region.Width * scaleX, region.Height * scaleY) * 0.5));
+            int left = placement.X + (int)Math.Floor(region.X * scaleX) - margin;
+            int top = placement.Y + (int)Math.Floor(region.Y * scaleY) - margin;
+            int right = placement.X + (int)Math.Ceiling((region.X + region.Width) * scaleX) + margin;
+            int bottom = placement.Y + (int)Math.Ceiling((region.Y + region.Height) * scaleY) + margin;
+            if (left < placement.X || top < placement.Y || right > placement.Right || bottom > placement.Bottom)
+                return false;
+
+            // 文字及外缘都必须低于 10% 气泡概率，也不能碰到模型输出的边界。
+            for (int y = top; y < bottom; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int x = left; x < right; x++)
+                {
+                    int pixel = (y * ModelWidth + x) * 3;
+                    if (!(logits[pixel] <= -2.2f && logits[pixel + 1] < 0)) return false;
+                }
+            }
+            return true;
+        }
     }
 }

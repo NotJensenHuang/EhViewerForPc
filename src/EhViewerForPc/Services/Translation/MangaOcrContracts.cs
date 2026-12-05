@@ -25,6 +25,8 @@ internal sealed record MangaOcrObservation(int Id, MangaOcrPoint[] Polygon, floa
 {
     public int[] OriginalDetectionIds { get; init; } = [];
     public int? BubbleInstanceId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsOutsideBubbleSoundEffect { get; init; }
 
     [JsonIgnore]
     public bool RequiresReview => Review != MangaOcrReview.None;

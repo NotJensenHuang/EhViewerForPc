@@ -95,6 +95,49 @@ public sealed class MangaTranslationAssetInstallerTests
         Assert.Equal("手动文件", await File.ReadAllTextAsync(newDetector, token));
     }
 
+    [Fact]
+    public async Task OptionalBubbleFailureKeepsExistingFileAndRequiredIdentity()
+    {
+        using var directory = new TestDirectory();
+        string bubble = Path.Combine(directory.Path, "bubblepop.onnx");
+        const string requiredSignature = "已有必需资源回执";
+        var token = TestContext.Current.CancellationToken;
+        Assert.Equal(MangaBubbleModelStatus.Missing, MangaTranslationAssetInstaller.GetBubbleModelStatus(directory.Path));
+        Assert.Equal(requiredSignature, MangaTranslationAssetInstaller.AddBubbleSignature(directory.Path, requiredSignature));
+        await File.WriteAllTextAsync(bubble, "手动放入的模型", token);
+        var progress = new DownloadProgress();
+        using var installer = new MangaTranslationAssetInstaller(null, progress);
+
+        Assert.False(await MangaTranslationBackendService.TryPrepareBubbleModelAsync(installer, directory.Path, token));
+        Assert.Equal(MangaBubbleModelStatus.Invalid, MangaTranslationAssetInstaller.GetBubbleModelStatus(directory.Path));
+        Assert.Null(MangaTranslationAssetInstaller.GetVerifiedBubbleModelPath(directory.Path));
+        Assert.Equal(requiredSignature, MangaTranslationAssetInstaller.AddBubbleSignature(directory.Path, requiredSignature));
+        Assert.DoesNotContain(progress.Updates, update => update.Stage == MangaTranslationInstallStage.Connecting);
+        Assert.Equal("手动放入的模型", await File.ReadAllTextAsync(bubble, token));
+    }
+
+    [Fact]
+    public async Task PreparingOptionalBubbleDownloadsFixedVersionAndChangesCacheIdentity()
+    {
+        string? fixture = Environment.GetEnvironmentVariable("EHVIEWER_BUBBLEPOP_TEST_MODEL");
+        Assert.SkipUnless(File.Exists(fixture), "需要 EHVIEWER_BUBBLEPOP_TEST_MODEL 指向已校验的公开权重。");
+        var token = TestContext.Current.CancellationToken;
+        using var directory = new TestDirectory();
+        using var server = new BubbleDownloadHandler(fixture!);
+        using var client = new HttpClient(server);
+        using var installer = new MangaTranslationAssetInstaller(null, null, client);
+        const string requiredSignature = "已有必需资源回执\n";
+
+        Assert.True(await MangaTranslationBackendService.TryPrepareBubbleModelAsync(installer, directory.Path, token));
+        Assert.Equal(MangaBubbleModelStatus.Ready, MangaTranslationAssetInstaller.GetBubbleModelStatus(directory.Path));
+        Assert.Equal(Path.Combine(directory.Path, "bubblepop.onnx"), MangaTranslationAssetInstaller.GetVerifiedBubbleModelPath(directory.Path));
+        string installed = MangaTranslationAssetInstaller.AddBubbleSignature(directory.Path, requiredSignature);
+        Assert.StartsWith(requiredSignature + "bubblepop.onnx\t3752020\t", installed);
+        Assert.True(await MangaTranslationBackendService.TryPrepareBubbleModelAsync(installer, directory.Path, token));
+        Assert.Equal(installed, MangaTranslationAssetInstaller.AddBubbleSignature(directory.Path, requiredSignature));
+        Assert.Equal(1, server.Requests);
+    }
+
     private sealed class TestDirectory : IDisposable
     {
         public string Path { get; } = Directory.CreateDirectory(System.IO.Path.Join(AppContext.BaseDirectory,
@@ -121,6 +164,20 @@ public sealed class MangaTranslationAssetInstallerTests
         {
             if (!receivedOneByte) await Task.Delay(Timeout.Infinite, token);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) };
+        }
+    }
+
+    private sealed class BubbleDownloadHandler(string file) : HttpMessageHandler
+    {
+        internal int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Requests++;
+            Assert.Equal("https://raw.githubusercontent.com/letmutex/bubble-pop/4d061822eb75994f8d9cc9c610d518654a8e4df0/web-demo/assets/model.onnx",
+                request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(File.OpenRead(file)) });
         }
     }
 

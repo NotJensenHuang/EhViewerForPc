@@ -291,6 +291,10 @@ In Local Model, select JMangaTranslator-Fast v1 or the Hy-MT2 manga fine-tune, t
 
 PP-OCRv6 Manga, BubblePop, and JMangaTranslator-Fast try DirectML first. PaddleOCR-VL 1.8 and Hy-MT2 try Vulkan first. If a GPU is unavailable, runs out of video memory, or encounters a confirmed GPU error, the affected model uses the same weights on CPU. In the reader, open execution details under Bilingual Text to see each model's actual backend, GPU, stage time, and fallback reason. Details from cached results are labeled. After a fallback, use Retry GPU to run the current page again without its cached result.
 
+Preparing or completing model assets also tries to download the optional BubblePop model (about 3.75 MB). When a complete Japanese sound effect is confidently located outside a balloon, the reader leaves the artwork intact and lists the source text with a skip note in Bilingual Text. Ordinary translation continues if BubblePop is unavailable or the position is uncertain. [Sound-effect verification](docs/漫画泡外音效过滤-2026-12-05.md)
+
+In a new worker, JMangaTranslator-Fast can load while the current page is undergoing OCR, reducing the wait for the first translated page. [First-page latency verification](docs/漫画翻译首张延迟验证-2026-12-05.md)
+
 ## 🧪 Tests and Verification
 
 ```powershell

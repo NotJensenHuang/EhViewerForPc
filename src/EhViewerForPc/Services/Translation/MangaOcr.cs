@@ -27,7 +27,8 @@ internal static partial class MangaOcr
         private string? _bubbleModelPath;
         private bool _checkedBubbleModel;
 
-        internal MangaOcrResult Read(string imagePath, MangaPageExecution execution, CancellationToken token)
+        internal MangaOcrResult Read(string imagePath, MangaPageExecution execution, CancellationToken token,
+            Action? prepareTranslation = null)
         {
             token.ThrowIfCancellationRequested();
             using SKBitmap bitmap = DecodeImage(imagePath);
@@ -45,9 +46,36 @@ internal static partial class MangaOcr
             if (boxes.Count == 0)
                 return new MangaOcrResult(width, height, []) { RawDetections = rawDetections };
 
+            BubbleRegionEvidence[]? earlyEvidence = null;
+            var regions = new List<MangaOcrRegion>(boxes.Count);
+            if (prepareTranslation is not null)
+            {
+                if (GetBubbleModelPath() is null) PrepareTranslation();
+                else
+                {
+                    // 按页保留气泡证据。定位规则决定仍需翻译的高置信文字框，可以提前启动冷译者。
+                    for (int i = 0; i < boxes.Count; i++)
+                        if (MakeRegion(boxes[i], i + 1, "") is { } candidate) regions.Add(candidate);
+
+                    if (regions.Count > 0 && ReadBubbleEvidence(bitmap, regions, execution, checkAllBackgrounds: true, token) is { } layout)
+                    {
+                        earlyEvidence = new BubbleRegionEvidence[boxes.Count];
+                        bool hasRetainedCandidate = false;
+                        for (int i = 0; i < regions.Count; i++)
+                        {
+                            int index = regions[i].SourceRegionIds[0] - 1;
+                            earlyEvidence[index] = layout[i];
+                            hasRetainedCandidate |= !layout[i].ClearBackground && boxes[index].Confidence >= 0.70;
+                        }
+                        if (hasRetainedCandidate) PrepareTranslation();
+                    }
+                    else if (_bubbleModelPath is null) PrepareTranslation();
+                    regions.Clear();
+                }
+            }
+
             var openRecognizer = (bool gpu) => new PaddleOcrVlRecognizer(
                 Path.Combine(modelDirectory, RecognitionModelDirectory), runtimeDirectory, gpu, token);
-            var regions = new List<MangaOcrRegion>(boxes.Count);
             var observations = new MangaOcrObservation[boxes.Count];
             for (int i = 0; i < boxes.Count; i++)
             {
@@ -66,62 +94,75 @@ internal static partial class MangaOcr
                 {
                     OriginalDetectionIds = box.ComponentIds ?? [box.DetectionId],
                 };
-                if (review != MangaOcrReview.None) continue;
-                Bounds bounds = box.GetBounds();
-                int left = Math.Max(0, bounds.X);
-                int top = Math.Max(0, bounds.Y);
-                int right = Math.Min(width, bounds.Right);
-                int bottom = Math.Min(height, bounds.Bottom);
-                if (right > left && bottom > top)
-                    regions.Add(new MangaOcrRegion(left, top, right - left, bottom - top, text)
-                    {
-                        SourceRegionIds = [i + 1],
-                    });
+                if (review != MangaOcrReview.None || MakeRegion(box, i + 1, text) is not { } region) continue;
+                regions.Add(region);
+                if (prepareTranslation is not null && !IsClearSoundEffect(text)) PrepareTranslation();
             }
             token.ThrowIfCancellationRequested();
-            if (regions.Count > 1)
-                ApplyBubbleEvidence(bitmap, regions, observations, execution, token);
+            if (regions.Count > 1 || regions.Count == 1 && IsClearSoundEffect(regions[0].Text))
+            {
+                var evidence = earlyEvidence is { } layout
+                    ? regions.Select(region => layout[region.SourceRegionIds[0] - 1]).ToArray()
+                    : ReadBubbleEvidence(bitmap, regions, execution, checkAllBackgrounds: false, token);
+                if (evidence is not null)
+                    ApplyBubbleObservations(bitmap.GetPixelSpan(), width, height, bitmap.RowBytes,
+                        regions, observations, rawDetections, evidence, token);
+            }
             var dialogue = ArrangeDialogue(regions, bitmap.GetPixelSpan(), width, height, bitmap.RowBytes, token);
             return new MangaOcrResult(width, height, dialogue)
             {
                 RawDetections = rawDetections,
                 Observations = observations,
             };
+
+            void PrepareTranslation()
+            {
+                prepareTranslation?.Invoke();
+                prepareTranslation = null;
+            }
+
+            MangaOcrRegion? MakeRegion(Quad box, int id, string text)
+            {
+                Bounds bounds = box.GetBounds();
+                int left = Math.Max(0, bounds.X);
+                int top = Math.Max(0, bounds.Y);
+                int right = Math.Min(width, bounds.Right);
+                int bottom = Math.Min(height, bounds.Bottom);
+                return right > left && bottom > top
+                    ? new MangaOcrRegion(left, top, right - left, bottom - top, text) { SourceRegionIds = [id] }
+                    : null;
+            }
         }
 
-        private void ApplyBubbleEvidence(SKBitmap bitmap, List<MangaOcrRegion> regions, MangaOcrObservation[] observations,
-            MangaPageExecution execution, CancellationToken token)
+        private string? GetBubbleModelPath()
         {
             if (!_checkedBubbleModel)
             {
-                _bubbleModelPath = BubblePop.GetVerifiedModelPath(modelDirectory);
+                _bubbleModelPath = MangaTranslationAssetInstaller.GetVerifiedBubbleModelPath(modelDirectory);
                 _checkedBubbleModel = true;
             }
-            if (_bubbleModelPath is not { } modelPath) return;
+            return _bubbleModelPath;
+        }
 
-            int?[] memberships;
+        private BubbleRegionEvidence[]? ReadBubbleEvidence(SKBitmap bitmap, List<MangaOcrRegion> regions,
+            MangaPageExecution execution, bool checkAllBackgrounds, CancellationToken token)
+        {
+            if (GetBubbleModelPath() is not { } modelPath) return null;
+
             try
             {
-                memberships = _bubble.Run(execution,
+                return _bubble.Run(execution,
                     gpu => OrtOcrSession.Open(runtimeDirectory, modelPath, gpu),
-                    model => BubblePop.FindMemberships(model.Session,
-                        new ImagePixels(bitmap.GetPixelSpan(), bitmap.Width, bitmap.Height, bitmap.RowBytes, 4), regions, token), token);
+                    model => BubblePop.FindEvidence(model.Session,
+                        new ImagePixels(bitmap.GetPixelSpan(), bitmap.Width, bitmap.Height, bitmap.RowBytes, 4),
+                        regions, checkAllBackgrounds, token), token);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
                 DllNotFoundException or MangaTranslationException)
             {
                 _bubbleModelPath = null;
                 _bubble.Reset();
-                return;
-            }
-
-            for (int i = 0; i < regions.Count; i++)
-            {
-                if (memberships[i] is not { } id) continue;
-                MangaOcrRegion region = regions[i];
-                int observationIndex = region.SourceRegionIds[0] - 1;
-                observations[observationIndex] = observations[observationIndex] with { BubbleInstanceId = id };
-                regions[i] = region with { BubbleInstanceId = id };
+                return null;
             }
         }
 

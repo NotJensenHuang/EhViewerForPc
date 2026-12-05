@@ -25,6 +25,7 @@ internal sealed class MangaWorkerRecoveryBudget
     private bool _retriedUnknownNativeFailure;
 
     internal IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? CpuStages => _cpuStages;
+    internal bool AllowConcurrentPreparation => !_retriedUnknownNativeFailure;
 
     internal bool TrySchedule(MangaStageRecovery? recovery)
     {
@@ -57,7 +58,8 @@ internal sealed class MangaStageDeviceLostException(MangaInferenceStage stage, M
 internal sealed record MangaStageExecution(MangaInferenceStage Stage, MangaExecutionProvider Provider,
     string? GpuName, double Milliseconds, MangaGpuFailure? Fallback);
 
-internal sealed class MangaPageExecution(Action<MangaInferenceStage, MangaExecutionProvider>? onStage = null)
+internal sealed class MangaPageExecution(Action<MangaInferenceStage, MangaExecutionProvider>? onStage = null,
+    Action? onConcurrentPreparation = null)
 {
     private readonly StageState[] _stages = new StageState[4];
     private (MangaInferenceStage, MangaExecutionProvider)? _active;
@@ -70,6 +72,8 @@ internal sealed class MangaPageExecution(Action<MangaInferenceStage, MangaExecut
         internal double Milliseconds;
         internal MangaGpuFailure? Fallback;
     }
+
+    internal void ReportConcurrentPreparation() => onConcurrentPreparation?.Invoke();
 
     internal void Enter(MangaInferenceStage stage, MangaExecutionProvider provider)
     {
@@ -112,12 +116,13 @@ internal sealed class MangaInferenceSlot<T>(MangaInferenceStage stage, MangaExec
     private MangaGpuFailure? _fallback = initialFallback;
 
     internal T? Session => _session;
+    internal bool CanTryGpu => preferGpu && _fallback is null;
 
     internal TResult Run<TResult>(MangaPageExecution execution, Func<bool, T> open, Func<T, TResult> run,
         CancellationToken token)
     {
         long started = Stopwatch.GetTimestamp();
-        if (preferGpu && _fallback is null)
+        if (CanTryGpu)
         {
             try
             {

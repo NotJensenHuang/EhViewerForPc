@@ -24,6 +24,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     private bool _isCancelling;
     private bool _offerRetry;
     private string _operationStatus = "正在检查本地资源…";
+    private string _bubbleModelStatus = "正在检查泡外拟声词过滤资源…";
     private string _directoryError = "";
     private double _progress = -1;
 
@@ -137,6 +138,12 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
         private set => SetProperty(ref _operationStatus, value);
     }
 
+    public string BubbleModelStatus
+    {
+        get => _bubbleModelStatus;
+        private set => SetProperty(ref _bubbleModelStatus, value);
+    }
+
     public double Progress
     {
         get => _progress;
@@ -188,7 +195,8 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
                 string directory = _backend.GetModelDirectory(configured);
                 EnsureOutsideLibrary(directory, protectedRoots);
                 bool native = MangaTranslationBackendService.HasNativeLibraries();
-                return (Directory: directory, Native: native, Ready: native && _backend.IsReady(configured, model));
+                return (Directory: directory, Native: native, Ready: native && _backend.IsReady(configured, model),
+                    Bubble: MangaTranslationAssetInstaller.GetBubbleModelStatus(directory));
             }, _lifetime.Token);
             if (_disposed) return;
 
@@ -203,6 +211,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             if (restoreSavedDirectory) ModelDirectory = result.Directory;
             _nativeLibrariesAvailable = result.Native;
             IsReady = result.Ready;
+            SetBubbleModelStatus(result.Bubble);
             SetRetryLabel(false);
             OperationStatus = model is null ? "请先选择一个本地翻译候选模型。" :
                 result.Ready ? "本地资源已就绪，可以在阅读器翻译本页。" : result.Native
@@ -252,14 +261,16 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             }, job.Token);
             if (_disposed) return;
 
-            bool ready = await Task.Run(() => _backend.IsReady(configured, model), job.Token);
+            var result = await Task.Run(() => (Ready: _backend.IsReady(configured, model),
+                Bubble: MangaTranslationAssetInstaller.GetBubbleModelStatus(_backend.GetModelDirectory(configured))), job.Token);
             job.Token.ThrowIfCancellationRequested();
             if (!_disposed)
             {
-                IsReady = ready;
-                if (ready) _services.NotifyTranslationResourcesReady();
-                SetRetryLabel(!ready);
-                OperationStatus = ready
+                IsReady = result.Ready;
+                SetBubbleModelStatus(result.Bubble);
+                if (result.Ready) _services.NotifyTranslationResourcesReady();
+                SetRetryLabel(!result.Ready);
+                OperationStatus = result.Ready
                     ? "本地资源已就绪，可以在阅读器翻译本页。"
                     : "资源仍未准备完整，请重新尝试。";
             }
@@ -306,6 +317,13 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             }
         }
     }
+
+    private void SetBubbleModelStatus(MangaBubbleModelStatus status) => BubbleModelStatus = status switch
+    {
+        MangaBubbleModelStatus.Ready => "泡外拟声词过滤资源已就绪。",
+        MangaBubbleModelStatus.Invalid => "泡外拟声词过滤未启用。模型目录中的 bubblepop.onnx 未通过校验，原文件已保留。",
+        _ => "泡外拟声词过滤未启用。准备或补齐模型时会尝试下载 BubblePop（约 3.75 MB）。",
+    };
 
     [RelayCommand]
     private void CancelInstall()

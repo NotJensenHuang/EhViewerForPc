@@ -178,6 +178,42 @@ public sealed class ReaderAutoTranslationTests
         finally { window.Close(); }
     }
 
+    [AvaloniaFact]
+    public async Task SoundEffectOnlyPageShowsOriginalAndSkipWithoutReviewOrOverlay()
+    {
+        using var fixture = new Fixture();
+        fixture.Services.Settings.DefaultReadingMode = ReadingMode.Single;
+        fixture.Services.SaveReaderAutoTranslation(true);
+        using var page = fixture.CreateReader();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        try
+        {
+            window.Show();
+            var request = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            request.Completion.SetResult(new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 160, 240, [])
+            {
+                OcrObservations =
+                [
+                    new MangaOcrObservation(1, [new(5, 6), new(25, 6), new(25, 40), new(5, 40)],
+                        0.90f, "ガタンッ！", MangaOcrDirection.Vertical, MangaOcrReview.None)
+                    { IsOutsideBubbleSoundEffect = true },
+                ],
+            });
+
+            await WaitForAsync(() => page.ViewModel.HasTranslationText, deadline.Token);
+            Assert.Null(page.ViewModel.ActiveTranslationOverlay);
+            Assert.Contains("ガタンッ！", page.ViewModel.TranslationText);
+            Assert.Contains("泡外音效，已跳过翻译", page.ViewModel.TranslationText);
+            Assert.DoesNotContain("待核对", page.ViewModel.TranslationText);
+            Assert.Equal("本页 1 个泡外音效已跳过翻译。", page.ViewModel.TranslationStatus);
+            page.ViewModel.OpenTranslationTextCommand.Execute(null);
+            Assert.True(page.ViewModel.IsTranslationOpen);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData("Light")]
     [InlineData("Dark")]

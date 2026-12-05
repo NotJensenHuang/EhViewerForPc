@@ -9,11 +9,15 @@ using Microsoft.Win32.SafeHandles;
 
 namespace EhViewerForPc.Services;
 
+internal enum MangaBubbleModelStatus { Missing, Invalid, Ready }
+
 internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<MangaTranslationInstallProgress>? progress,
     HttpClient? client = null, TimeSpan? inactivityTimeout = null) : IDisposable
 {
     private const int RangeSize = 8 * 1024 * 1024;
     private const int CopyBufferSize = 128 * 1024;
+    private const string BubbleAssetGroup = "optional-bubble";
+    private const string BubbleModelName = "bubblepop.onnx";
     private static readonly Lazy<Asset[]> Manifest = new(ReadManifest);
     private HttpClient? _http;
 
@@ -49,6 +53,53 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
             if (!TryAppendModelSignature(signature, destination, asset)) throw new IOException("已验证的模型文件已变化。");
             completed += asset.Bytes;
         }
+        return signature.ToString();
+    }
+
+    internal Task PrepareBubbleModelAsync(string models, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Asset asset = BubbleAsset;
+        return PrepareAssetAsync(asset, Path.Combine(models, asset.Name), activity =>
+            progress?.Report(new MangaTranslationInstallProgress(Describe(asset, activity),
+                activity.Stage is MangaTranslationInstallStage.Downloading or MangaTranslationInstallStage.Copying
+                    ? 0.96 * activity.Bytes / asset.Bytes : -1,
+                activity.Stage, asset.Name, activity.Bytes, asset.Bytes, activity.Source?.Host)), token);
+    }
+
+    private static Asset BubbleAsset => Manifest.Value.Single(static asset => asset.Group == BubbleAssetGroup);
+
+    internal static MangaBubbleModelStatus GetBubbleModelStatus(string models)
+    {
+        string path = Path.Combine(models, BubbleModelName);
+        if (!File.Exists(path)) return MangaBubbleModelStatus.Missing;
+        return GetVerifiedBubbleModelPath(models) is null ? MangaBubbleModelStatus.Invalid : MangaBubbleModelStatus.Ready;
+    }
+
+    internal static string? GetVerifiedBubbleModelPath(string models)
+    {
+        Asset asset = BubbleAsset;
+        string path = Path.Combine(models, asset.Name);
+        try
+        {
+            if (!MangaTranslationBackendService.IsLocalFile(path, asset.Bytes)) return null;
+            using FileStream stream = File.OpenRead(path);
+            return SHA256.HashData(stream).AsSpan().SequenceEqual(asset.Hash) ? path : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal static string AddBubbleSignature(string models, string requiredSignature)
+    {
+        // 可选资源只影响本机工作进程和译文缓存的身份，已有必需资源回执照常使用。
+        Asset asset = BubbleAsset;
+        string path = Path.Combine(models, asset.Name);
+        if (!File.Exists(path)) return requiredSignature;
+        var signature = new StringBuilder(requiredSignature);
+        TryAppendModelSignature(signature, path, asset);
         return signature.ToString();
     }
 
@@ -385,7 +436,7 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
         {
             if (line.Length == 0 || line[0] == '#') continue;
             string[] fields = line.Split('\t');
-            if (fields.Length < 5 || (fields[0] != "model" && MangaTranslationModelOption.FindForEvaluation(fields[0]) is null) ||
+            if (fields.Length < 5 || (fields[0] is not ("model" or BubbleAssetGroup) && MangaTranslationModelOption.FindForEvaluation(fields[0]) is null) ||
                 !IsAssetPath(fields[0], fields[1]) ||
                 !long.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out long bytes) || bytes <= 0)
                 throw new InvalidDataException("内置翻译资源清单无效。");
@@ -400,6 +451,8 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
         }
         if (assets.Count(asset => asset.Group == "model") != 3)
             throw new InvalidDataException("内置文字识别资源清单不完整。");
+        if (assets.Count(asset => asset.Group == BubbleAssetGroup) != 1)
+            throw new InvalidDataException("内置泡外拟声词过滤资源清单无效。");
         if (assets.Select(asset => asset.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != assets.Count)
             throw new InvalidDataException("内置翻译资源路径重复。");
         return assets.ToArray();
@@ -407,6 +460,7 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
 
     private static bool IsAssetPath(string group, string name)
     {
+        if (group == BubbleAssetGroup) return name == BubbleModelName;
         if (group == "model")
         {
             return name is "manga-det-v6.onnx" or "paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"

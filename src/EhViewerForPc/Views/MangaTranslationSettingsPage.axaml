@@ -48,6 +48,8 @@
                                Classes="caption" TextWrapping="Wrap" />
           <SelectableTextBlock Text="两个翻译模型共用 PaddleOCR-VL 1.8 识别资源（约 1.82 GB）。已下载并通过校验的翻译权重可以继续使用。"
                                Classes="caption" TextWrapping="Wrap" />
+          <SelectableTextBlock Text="{Binding BubbleModelStatus}" Classes="caption" TextWrapping="Wrap"
+                               IsVisible="{Binding !HasUnsavedDirectory}" AutomationProperties.AutomationId="MangaTranslation.BubbleModelStatus" />
           <SelectableTextBlock Text="JMangaTranslator-Fast 权重采用 CC BY-NC-SA 4.0，仅限非商用。选择「同意许可并准备模型」后才下载或校验权重。"
                                Classes="caption" TextWrapping="Wrap" IsVisible="{Binding RequiresNonCommercialLicense}"
                                AutomationProperties.AutomationId="MangaTranslation.NonCommercialLicense" />
