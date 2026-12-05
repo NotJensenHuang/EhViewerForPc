@@ -229,6 +229,7 @@ public sealed partial class ReaderViewModel
             var text = new StringBuilder();
             var overlays = new List<MangaTranslationOverlayRegion>(result.Regions.Length);
             int translatedCount = 0;
+            var panelOnlyBounds = new List<Rect>();
             var coveredObservations = new HashSet<int>();
             var coveredDetections = new HashSet<int>();
             for (int i = 0; i < result.Regions.Length; i++)
@@ -260,10 +261,17 @@ public sealed partial class ReaderViewModel
                 translatedCount++;
                 if (region.Width > 0 && region.Height > 0)
                 {
+                    var sourceBounds = new Rect(region.X, region.Y, region.Width, region.Height);
+                    if (IsOversizedGraphicText(result, region, sourceBounds))
+                    {
+                        text.AppendLine().Append("为避免遮挡画面，仅在双语文本显示。");
+                        panelOnlyBounds.Add(sourceBounds);
+                        continue;
+                    }
+
                     Rect? safeTextBounds = GetOverlaySpace(result, region, coveredObservations, coveredDetections,
                         out Rect? balancedBounds, out Rect[]? sourceMasks);
-                    overlays.Add(new MangaTranslationOverlayRegion(
-                        new Rect(region.X, region.Y, region.Width, region.Height), region.TranslatedText)
+                    overlays.Add(new MangaTranslationOverlayRegion(sourceBounds, region.TranslatedText)
                     {
                         SafeTextBounds = safeTextBounds,
                         BalancedTextBounds = balancedBounds,
@@ -296,11 +304,14 @@ public sealed partial class ReaderViewModel
                 TranslationStatus = reviewCount > 0
                     ? $"已翻译 {overlays.Count} 个区块，{reviewCount} 个识别区块待核对。泡内排不下的译文会尝试贴着气泡向外排。"
                     : $"已翻译 {overlays.Count} 个区块。泡内排不下的译文会尝试贴着气泡向外排，完整译文见双语文本。";
+                if (panelOnlyBounds.Count > 0)
+                    TranslationStatus += $"另有 {panelOnlyBounds.Count} 个区块仅在双语文本显示。";
                 Rect[] protectedBounds = result.OcrObservations
                     .Where(observation => !coveredObservations.Contains(observation.Id))
                     .Select(observation => BoundsOf(observation.Polygon))
                     .Concat(result.RawDetections.Where(detection => !coveredDetections.Contains(detection.Id))
                         .Select(detection => BoundsOf(detection.Polygon)))
+                    .Concat(panelOnlyBounds)
                     .ToArray();
                 _translationOverlay = new MangaTranslationOverlay(result.Width, result.Height, overlays, result.TargetLanguage)
                 {
@@ -317,6 +328,8 @@ public sealed partial class ReaderViewModel
                     ? $"有 {reviewCount} 个识别区块待核对。"
                     : skippedEffects > 0 && result.Regions.Length == 0
                     ? $"本页 {skippedEffects} 个泡外音效已跳过翻译。"
+                    : panelOnlyBounds.Count > 0
+                    ? $"已翻译 {translatedCount} 个区块，为避免遮挡画面，仅在双语文本显示。"
                     : translatedCount > 0
                     ? $"已翻译 {translatedCount} 个区块"
                     : "本页未生成可显示的译文，可核对下方的识别结果。";
@@ -601,6 +614,36 @@ public sealed partial class ReaderViewModel
         if ((context & MangaTranslationContextSources.PreviousPage) != 0) sources.Add("上一相邻页对白");
         if ((context & MangaTranslationContextSources.Scene) != 0) sources.Add("本页手填场景");
         text.Append("参考语境  ").AppendJoin("、", sources).AppendLine();
+    }
+
+    private static bool IsOversizedGraphicText(MangaTranslationResponse page, MangaTranslationRegion region, Rect source)
+    {
+        int glyphs = 0;
+        foreach (Rune symbol in region.SourceText.EnumerateRunes())
+            if (Rune.IsLetterOrDigit(symbol) && ++glyphs > 5) return false;
+        if (glyphs == 0) return false;
+
+        // 原字周围确有足够的泡内留白时，仍允许显示正常对白，但绘制层始终限制字高和白底。
+        if (region.BubbleInterior is { } bounds && bounds.Width >= source.Width * 1.2 &&
+            bounds.Height >= source.Height * 1.2 && new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height).Contains(source))
+            return false;
+
+        double span = Math.Min(source.Width, source.Height);
+        double radius = Math.Max(source.Width, source.Height);
+        var nearby = new Rect(source.X - radius, source.Y - radius, source.Width + 2 * radius, source.Height + 2 * radius);
+        bool hasSmallerText = false;
+        foreach (MangaOcrObservation observation in page.OcrObservations)
+        {
+            if (observation.RequiresReview || observation.IsOutsideBubbleSoundEffect ||
+                Array.IndexOf(region.SourceRegionIds, observation.Id) >= 0) continue;
+            Rect other = BoundsOf(observation.Polygon);
+            if (!nearby.Intersects(other)) continue;
+            double reference = Math.Min(other.Width, other.Height);
+            if (reference <= 0) continue;
+            if (reference >= span / 2) return false;
+            if (reference <= span / 4) hasSmallerText = true;
+        }
+        return hasSmallerText;
     }
 
     private static Rect BoundsOf(MangaOcrPoint[] polygon) =>

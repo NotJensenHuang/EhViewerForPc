@@ -9,6 +9,19 @@ public sealed class MangaOcrSoundEffectTests
     [InlineData("ｶﾞﾀﾝｯ!", true)]
     [InlineData("がたがた", true)]
     [InlineData("ゴゴゴゴ", true)]
+    [InlineData("パァン!!", true)]
+    [InlineData("パァーン！！", true)]
+    [InlineData("ﾊﾟｧｰﾝ!", true)]
+    [InlineData("ぱぁんっ！", true)]
+    [InlineData("ドカァーン！", true)]
+    [InlineData("ズガァン！", true)]
+    [InlineData("パン！", false)]
+    [InlineData("パン屋！", false)]
+    [InlineData("バーン！", false)]
+    [InlineData("はい！", false)]
+    [InlineData("パァンと鳴った。", false)]
+    [InlineData("パァーン？", false)]
+    [InlineData("「パァーン！」", false)]
     [InlineData("ガタンッと音がした。", false)]
     [InlineData("「ガタンッ！」", false)]
     [InlineData("バタンッ？", false)]
@@ -113,6 +126,73 @@ public sealed class MangaOcrSoundEffectTests
         MangaOcrObservation skipped = Assert.Single(response.OcrObservations);
         Assert.True(skipped.IsOutsideBubbleSoundEffect);
         Assert.Equal("ガタンッ！", skipped.Text);
+    }
+
+    [Theory]
+    [InlineData("パァーン!!", 1, "无气泡模型", true)]
+    [InlineData("パァーン!!", 2, "无气泡模型", true)]
+    [InlineData("ズガァン！", 1, "无气泡模型", true)]
+    [InlineData("パァーン!!", 1, "可信气泡", false)]
+    [InlineData("パァーン!!", 1, "疑似气泡", false)]
+    [InlineData("パァーン!!", 1, "闭合纸底", false)]
+    [InlineData("パァーン!!", 1, "均匀背景", false)]
+    [InlineData("パァーン!!", 1, "紧邻对白", false)]
+    [InlineData("パァーン!!", 1, "横排", false)]
+    [InlineData("パァーン!!", 1, "正常字号", false)]
+    [InlineData("パァーン!!", 1, "识别待核对", false)]
+    [InlineData("はい！", 1, "无气泡模型", false)]
+    [InlineData("いっ！", 1, "无气泡模型", false)]
+    [InlineData("パン屋", 1, "无气泡模型", false)]
+    public void LargeLetteringAloneDoesNotEstablishAnOutsideSound(
+        string source, int scale, string setting, bool expectedSkip)
+    {
+        int width = 400 * scale, height = 480 * scale;
+        byte[] pixels = Background(width, height);
+        if (setting != "均匀背景")
+        {
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                byte gray = ((x / (22 * scale) + y / (15 * scale)) & 1) == 0 ? (byte)91 : (byte)169;
+                if (setting == "闭合纸底" && x >= 72 && x < 350 && y >= 97 && y < 278) gray = 255;
+                pixels.AsSpan((y * width + x) * 4, 3).Fill(gray);
+            }
+        }
+
+        MangaOcrPoint[] polygon = setting switch
+        {
+            "横排" => [new(90, 120), new(329, 120), new(329, 184), new(90, 184)],
+            "正常字号" => [new(118, 120), new(189, 143), new(178, 175), new(107, 152)],
+            _ => [new(118, 120), new(329, 190), new(301, 254), new(90, 184)],
+        };
+        polygon = polygon.Select(p => new MangaOcrPoint(p.X * scale, p.Y * scale)).ToArray();
+        int left = (int)polygon.Min(p => p.X), top = (int)polygon.Min(p => p.Y);
+        int right = (int)polygon.Max(p => p.X), bottom = (int)polygon.Max(p => p.Y);
+        var regions = new List<MangaOcrRegion>
+        {
+            new(left, top, right - left + 1, bottom - top + 1, source) { SourceRegionIds = [1] },
+        };
+        if (setting == "紧邻对白") regions.Add(Region(2, 343, 181, "本当？"));
+        MangaOcrObservation[] observations = regions.Select(Observe).ToArray();
+        observations[0] = observations[0] with
+        {
+            Polygon = polygon,
+            Review = setting == "识别待核对" ? MangaOcrReview.Truncated : MangaOcrReview.None,
+        };
+        MangaOcrDetection[] detections = observations.Select(o => new MangaOcrDetection(o.Id, o.Polygon, 0.9f)).ToArray();
+        MangaOcr.BubbleRegionEvidence[] evidence = setting switch
+        {
+            "可信气泡" => [new(1, false)],
+            "疑似气泡" => [new(null, false, PossibleBubble: true)],
+            _ => [],
+        };
+        MangaOcr.ApplyBubbleObservations(pixels, width, height, width * 4, regions, observations, detections, evidence,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(expectedSkip, observations[0].IsOutsideBubbleSoundEffect);
+        Assert.Equal(!expectedSkip, regions.Exists(region => region.SourceRegionIds.Contains(1)));
+        Assert.Equal(source, observations[0].Text);
+        if (setting == "可信气泡") Assert.Equal(1, observations[0].BubbleInstanceId);
     }
 
     private static MangaOcrRegion Region(int id, int x, int y, string sound) =>

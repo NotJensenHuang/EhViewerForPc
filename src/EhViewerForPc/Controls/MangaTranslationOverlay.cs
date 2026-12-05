@@ -26,6 +26,16 @@ public readonly record struct MangaTranslationOverlayRegion(Rect Bounds, string 
 public sealed class MangaTranslationOverlay
 {
     internal const double MinimumDisplayFontSize = 12;
+    private const double MaximumDisplayFontSize = 48;
+    private const double MaximumBackingArea = 28_000;
+    private const double MaximumBackingFraction = 0.18;
+    private const int ShortTranslationLength = 6;
+    private const double MaximumShortBackingArea = 7_200;
+    private const double MaximumShortBackingFraction = 0.10;
+    private const double MaximumCaptionArea = 10_000;
+    private const double MaximumCaptionFraction = 0.30;
+    private const double MaximumCaptionWidth = 256;
+    private const double MaximumCaptionHeight = 96;
     private const int MaximumTextElements = 384;
     private const double CaptionPadding = 5;
     private const double MinimumCjkCaptionWidth = 4 * MinimumDisplayFontSize + 2 * CaptionPadding;
@@ -35,6 +45,8 @@ public sealed class MangaTranslationOverlay
     private readonly MangaTranslationOverlayRegion[] _regions;
     private readonly RegionLayout?[] _layouts;
     private readonly bool[] _layoutMeasured;
+    private readonly bool[] _drawInPlace;
+    private readonly bool[] _shortTranslations;
     private readonly Rect[] _textBounds;
     private readonly Rect[] _visibleSources;
     private readonly CultureInfo _culture;
@@ -51,6 +63,9 @@ public sealed class MangaTranslationOverlay
         _regions = regions.ToArray();
         _layouts = new RegionLayout?[_regions.Length];
         _layoutMeasured = new bool[_regions.Length];
+        _drawInPlace = new bool[_regions.Length];
+        _shortTranslations = Array.ConvertAll(_regions,
+            static region => FitsTextBudget(region.Translation.AsSpan().Trim(), ShortTranslationLength));
         _visibleSources = new Rect[_regions.Length];
         _captions = new CaptionCache[_regions.Length];
         _occupied = new List<Rect>(_regions.Length * 2);
@@ -84,6 +99,11 @@ public sealed class MangaTranslationOverlay
         double scaleX = image.Width / Width;
         double scaleY = image.Height / Height;
         double displayScale = Math.Min(scaleX, scaleY);
+        double largestScale = Math.Max(scaleX, scaleY);
+        double visibleArea = visible.Width * visible.Height;
+        double backingLimit = Math.Min(MaximumBackingArea, visibleArea * MaximumBackingFraction);
+        double shortBackingLimit = Math.Min(MaximumShortBackingArea, visibleArea * MaximumShortBackingFraction);
+        double captionLimit = Math.Min(MaximumCaptionArea, visibleArea * MaximumCaptionFraction);
         var imagePixels = new Rect(0, 0, Width, Height);
         var visiblePixels = new Rect((visible.X - image.X) / scaleX, (visible.Y - image.Y) / scaleY,
             visible.Width / scaleX, visible.Height / scaleY);
@@ -91,6 +111,7 @@ public sealed class MangaTranslationOverlay
             rect.Width * scaleX, rect.Height * scaleY);
 
         _occupied.Clear();
+        Array.Clear(_drawInPlace);
         foreach (Rect protectedBounds in ProtectedImageBounds)
         {
             Rect visibleBounds = ToScreen(protectedBounds).Intersect(visible);
@@ -102,8 +123,13 @@ public sealed class MangaTranslationOverlay
             Rect text = _textBounds[i];
             if (!source.Intersects(visiblePixels) && !text.Intersects(visiblePixels)) continue;
             RegionLayout? layout = MeasureLayout(i, source);
-            if (layout is not null && layout.FontSize * displayScale >= MinimumDisplayFontSize)
+            if (layout is not null &&
+                layout.FontSize * displayScale >= MinimumDisplayFontSize &&
+                layout.FontSize * largestScale <= MaximumDisplayFontSize &&
+                MeasureBacking(_regions[i], source.Intersect(visiblePixels)) * scaleX * scaleY <=
+                    (_shortTranslations[i] ? shortBackingLimit : backingLimit))
             {
+                _drawInPlace[i] = true;
                 // 气泡外的标签需避开原本已经可读的译文与其原字遮罩。
                 _occupied.Add(ToScreen(layout.Bounds).Intersect(visible));
                 _occupied.Add(ToScreen(source).Intersect(visible));
@@ -115,13 +141,12 @@ public sealed class MangaTranslationOverlay
         {
             for (int i = 0; i < _regions.Length; i++)
             {
-                RegionLayout? layout = _layouts[i];
-                if (!_layoutMeasured[i] || layout is null || layout.FontSize * displayScale < MinimumDisplayFontSize) continue;
+                if (!_drawInPlace[i]) continue;
                 MangaTranslationOverlayRegion region = _regions[i];
                 Rect cover = region.Bounds.Intersect(imagePixels).Intersect(visiblePixels);
                 if (cover.Width <= 0 || cover.Height <= 0) continue;
 
-                if (layout.Bounds != region.Bounds && region.SourceMasks is { Length: > 0 } sourceMasks)
+                if (region.SourceMasks is { Length: > 0 } sourceMasks)
                 {
                     foreach (Rect mask in sourceMasks)
                     {
@@ -138,7 +163,7 @@ public sealed class MangaTranslationOverlay
             for (int i = 0; i < _layouts.Length; i++)
             {
                 RegionLayout? layout = _layouts[i];
-                if (!_layoutMeasured[i] || layout is null || layout.FontSize * displayScale < MinimumDisplayFontSize ||
+                if (!_drawInPlace[i] || layout is null ||
                     !layout.Bounds.Intersects(visiblePixels)) continue;
                 using var clip = context.PushClip(layout.Bounds);
                 context.DrawText(layout.Text, layout.Origin);
@@ -147,22 +172,23 @@ public sealed class MangaTranslationOverlay
 
         Rect available = visible.Deflate(new Thickness(2));
         if (available.Width <= 2 * CaptionPadding || available.Height <= 2 * CaptionPadding) return;
+        var captionSpace = new Size(Math.Min(available.Width, MaximumCaptionWidth), Math.Min(available.Height, MaximumCaptionHeight));
         for (int i = 0; i < _visibleSources.Length; i++)
             _visibleSources[i] = ToScreen(_regions[i].Bounds).Intersect(visible);
 
         for (int i = 0; i < _regions.Length; i++)
         {
             // 气泡外标签以屏幕 DIP 绘制，缩放和平移只改变锚点和可用空间。
-            RegionLayout? layout = _layouts[i];
-            if (layout is not null && layout.FontSize * displayScale >= MinimumDisplayFontSize) continue;
+            if (_drawInPlace[i]) continue;
             Rect anchor = ToScreen(_textBounds[i]).Intersect(visible);
             if (anchor.Width <= 0 || anchor.Height <= 0) continue;
             CaptionLayout? caption = null;
             Rect box = default;
             double spill = double.PositiveInfinity;
-            foreach (CaptionLayout candidate in MeasureCaptions(i, available.Size, anchor.Width))
+            foreach (CaptionLayout candidate in MeasureCaptions(i, captionSpace, anchor.Width))
             {
                 if (candidate.Compact && caption is { Compact: false }) break;
+                if (candidate.Size.Width * candidate.Size.Height > captionLimit) continue;
                 if (FindCaptionPosition(anchor, candidate.Size, available, _visibleSources, i) is not { } placement) continue;
                 Rect overlap = placement.Intersect(anchor);
                 double outside = placement.Width * placement.Height - overlap.Width * overlap.Height;
@@ -177,6 +203,19 @@ public sealed class MangaTranslationOverlay
             context.DrawRectangle(Brushes.White, CaptionBorder, box, 3, 3);
             context.DrawText(caption.Text, new Point(box.X + CaptionPadding, box.Y + CaptionPadding));
         }
+    }
+
+    // 白底和字高都按实际画面计算。超限时保留原画，只尝试用可读的小标签展示译文。
+    private static double MeasureBacking(MangaTranslationOverlayRegion region, Rect cover)
+    {
+        if (region.SourceMasks is not { Length: > 0 } masks) return cover.Width * cover.Height;
+        double area = 0;
+        foreach (Rect mask in masks)
+        {
+            Rect clipped = mask.Intersect(cover);
+            area += clipped.Width * clipped.Height;
+        }
+        return area;
     }
 
     private RegionLayout? MeasureLayout(int index, Rect source)
@@ -448,11 +487,11 @@ public sealed class MangaTranslationOverlay
             TextAlignment = TextAlignment.Center,
         };
 
-    private static bool FitsTextBudget(string text)
+    private static bool FitsTextBudget(ReadOnlySpan<char> text, int maximum = MaximumTextElements)
     {
         int length = 0;
-        for (int i = 0; i < MaximumTextElements && length < text.Length; i++)
-            length += StringInfo.GetNextTextElementLength(text.AsSpan(length));
+        for (int i = 0; i < maximum && length < text.Length; i++)
+            length += StringInfo.GetNextTextElementLength(text[length..]);
         return length == text.Length;
     }
 

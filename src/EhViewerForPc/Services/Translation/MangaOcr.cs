@@ -50,7 +50,7 @@ internal static partial class MangaOcr
             var regions = new List<MangaOcrRegion>(boxes.Count);
             if (prepareTranslation is not null)
             {
-                if (GetBubbleModelPath() is null) PrepareTranslation();
+                if (GetBubbleModelPath() is null) PrepareForRegularFrames();
                 else
                 {
                     // 按页保留气泡证据。定位规则决定仍需翻译的高置信文字框，可以提前启动冷译者。
@@ -65,11 +65,12 @@ internal static partial class MangaOcr
                         {
                             int index = regions[i].SourceRegionIds[0] - 1;
                             earlyEvidence[index] = layout[i];
-                            hasRetainedCandidate |= !layout[i].ClearBackground && boxes[index].Confidence >= 0.70;
+                            hasRetainedCandidate |= !layout[i].ClearBackground && boxes[index].Confidence >= 0.70 &&
+                                (layout[i].Instance.HasValue || layout[i].PossibleBubble || !CouldBeLargeSound(boxes[index]));
                         }
                         if (hasRetainedCandidate) PrepareTranslation();
                     }
-                    else if (_bubbleModelPath is null) PrepareTranslation();
+                    else if (_bubbleModelPath is null) PrepareForRegularFrames();
                     regions.Clear();
                 }
             }
@@ -104,9 +105,8 @@ internal static partial class MangaOcr
                 var evidence = earlyEvidence is { } layout
                     ? regions.Select(region => layout[region.SourceRegionIds[0] - 1]).ToArray()
                     : ReadBubbleEvidence(bitmap, regions, execution, checkAllBackgrounds: false, token);
-                if (evidence is not null)
-                    ApplyBubbleObservations(bitmap.GetPixelSpan(), width, height, bitmap.RowBytes,
-                        regions, observations, rawDetections, evidence, token);
+                ApplyBubbleObservations(bitmap.GetPixelSpan(), width, height, bitmap.RowBytes,
+                    regions, observations, rawDetections, evidence, token);
             }
             var dialogue = ArrangeDialogue(regions, bitmap.GetPixelSpan(), width, height, bitmap.RowBytes, token);
             return new MangaOcrResult(width, height, dialogue)
@@ -114,6 +114,15 @@ internal static partial class MangaOcr
                 RawDetections = rawDetections,
                 Observations = observations,
             };
+
+            bool CouldBeLargeSound(Quad box) => box is { ComponentIds: null, Confidence: >= 0.8f } &&
+                IsLargeDisplayText(rawDetections[box.DetectionId - 1].Polygon, width, height);
+
+            void PrepareForRegularFrames()
+            {
+                // 若只检测到可能完全跳过的大字，等候认字，避免为纯音效页加载译者。
+                if (boxes.Any(box => !CouldBeLargeSound(box))) PrepareTranslation();
+            }
 
             void PrepareTranslation()
             {

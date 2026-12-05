@@ -25,6 +25,66 @@ public sealed class MangaTranslationOverlayTests
         Assert.False(translation.Matches(image with { IsAnimated = true }));
     }
 
+    [AvaloniaTheory]
+    [InlineData(0.5, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    public void HugeShortReadingDoesNotPaintAFullSourceSizedBacking(double scale, bool hasBubble)
+    {
+        // 将故障对话框的比例化为单个合成来源，不依赖实际漫画或 OCR。
+        var source = new Rect(8, 232, 200, 192);
+        var dialogue = new Rect(9, 140, 46, 26);
+        var image = new Rect(0, 0, 216 * scale, 440 * scale);
+        var region = new MangaTranslationOverlayRegion(source, "是！")
+        {
+            SafeTextBounds = hasBubble ? new Rect(5, 230, 208, 198) : null,
+        };
+        var overlay = new MangaTranslationOverlay(216, 440, [region, new(dialogue, "大家！")]);
+
+        using SKBitmap rendered = Render(overlay, image, [Scale(source), Scale(dialogue)], default);
+        Assert.Equal(SKColors.Red, rendered.GetPixel((int)(18 * scale), (int)(250 * scale)));
+        Assert.Equal(SKColors.Red, rendered.GetPixel((int)(198 * scale), (int)(410 * scale)));
+        Assert.True(CountInk(rendered, new PixelRect(0, (int)(120 * scale), (int)(90 * scale), (int)(60 * scale))) > 20);
+        if (hasBubble) Assert.True(CountInk(rendered, new PixelRect(8, 232, 200, 192)) > 10);
+
+        Rect Scale(Rect rect) => new(rect.X * scale, rect.Y * scale, rect.Width * scale, rect.Height * scale);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(112, 0, 315)]
+    [InlineData(270, 0, 300)]
+    [InlineData(-105, -412, 750)]
+    public void OversizedSourceInOnePanelCannotBlankTheFittedSpreadOrZoomedViewport(int x, int y, int width)
+    {
+        var viewport = new Rect(0, 0, 640, 480);
+        const int pageWidth = 1000;
+        const int pageHeight = 1500;
+        double scale = (double)width / pageWidth;
+        var image = new Rect(x, y, width, pageHeight * scale);
+        var source = new Rect(84, 769, 828, 573);
+        var screen = new Rect(image.X + source.X * scale, image.Y + source.Y * scale,
+            source.Width * scale, source.Height * scale);
+        Rect visibleSource = screen.Intersect(viewport);
+        var overlay = new MangaTranslationOverlay(pageWidth, pageHeight, [new(source, "是！")]);
+
+        using var bitmap = new RenderTargetBitmap(new PixelSize(640, 480), new Vector(96, 96));
+        using (DrawingContext context = bitmap.CreateDrawingContext())
+        {
+            context.FillRectangle(Brushes.Navy, viewport);
+            context.FillRectangle(Brushes.Red, screen);
+            overlay.Draw(context, image, viewport);
+        }
+
+        using var encoded = new MemoryStream();
+        bitmap.Save(encoded, PngBitmapEncoderOptions.Default);
+        encoded.Position = 0;
+        using SKBitmap actual = SKBitmap.Decode(encoded);
+        Assert.Equal(SKColors.Red, actual.GetPixel((int)(visibleSource.Left + 8), (int)(visibleSource.Top + 7)));
+        Assert.Equal(SKColors.Red, actual.GetPixel((int)(visibleSource.Right - 8), (int)(visibleSource.Bottom - 7)));
+        Assert.Equal(SKColors.Navy, actual.GetPixel(8, 8));
+    }
+
     [AvaloniaFact]
     public void TranslatedChineseInkFollowsZoomAndCoversOnlyTheClippedRegions()
     {

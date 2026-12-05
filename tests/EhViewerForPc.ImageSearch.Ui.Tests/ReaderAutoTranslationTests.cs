@@ -1,5 +1,6 @@
 using System.Net;
 using System.Threading.Channels;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
@@ -210,6 +211,46 @@ public sealed class ReaderAutoTranslationTests
             Assert.Equal("本页 1 个泡外音效已跳过翻译。", page.ViewModel.TranslationStatus);
             page.ViewModel.OpenTranslationTextCommand.Execute(null);
             Assert.True(page.ViewModel.IsTranslationOpen);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task OversizedShortSourceRemainsInBilingualTextAndProtectsTheArtwork()
+    {
+        using var fixture = new Fixture();
+        fixture.Services.Settings.DefaultReadingMode = ReadingMode.Single;
+        fixture.Services.SaveReaderAutoTranslation(true);
+        using var page = fixture.CreateReader();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        try
+        {
+            window.Show();
+            var request = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            request.Completion.SetResult(new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 160, 240,
+            [
+                new("パン！", "是！", 6, 125, 148, 92) { SourceRegionIds = [1] },
+                new("みんな、急いで", "大家快点！", 16, 82, 52, 12) { SourceRegionIds = [2] },
+            ])
+            {
+                OcrObservations =
+                [
+                    new(1, [new(15, 137), new(154, 125), new(146, 217), new(6, 205)],
+                        0.92f, "パン！", MangaOcrDirection.Horizontal, MangaOcrReview.None),
+                    new(2, [new(16, 82), new(68, 82), new(68, 94), new(16, 94)],
+                        0.93f, "みんな、急いで", MangaOcrDirection.Horizontal, MangaOcrReview.None),
+                ],
+            });
+
+            await WaitForAsync(() => page.ViewModel.ActiveTranslationOverlay is not null, deadline.Token);
+            Assert.Contains(new Rect(6, 125, 148, 92), page.ViewModel.ActiveTranslationOverlay!.ProtectedImageBounds);
+            page.ViewModel.OpenTranslationTextCommand.Execute(null);
+            Assert.Contains("パン！", page.ViewModel.TranslationText);
+            Assert.Contains("是！", page.ViewModel.TranslationText);
+            Assert.Contains("为避免遮挡画面，仅在双语文本显示。", page.ViewModel.TranslationText);
+            Assert.Contains("大家快点！", page.ViewModel.TranslationText);
         }
         finally { window.Close(); }
     }

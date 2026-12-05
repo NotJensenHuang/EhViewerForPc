@@ -97,10 +97,12 @@ internal static partial class MangaOcr
                 for (int i = 0; i < regions.Count; i++)
                 {
                     MangaOcrRegion region = regions[i];
-                    int? instance = MatchRegion(labels, accepted, placement, region, imageWidth, imageHeight);
-                    bool clearBackground = instance is null && accepted.Count > 0 && (checkAllBackgrounds || IsClearSoundEffect(region.Text)) &&
+                    bool checkSound = checkAllBackgrounds || IsClearSoundEffect(region.Text);
+                    int? instance = MatchRegion(labels, accepted, logits, placement, region, imageWidth, imageHeight,
+                        checkSound, out bool possibleBubble);
+                    bool clearBackground = instance is null && accepted.Count > 0 && checkSound &&
                         HasClearBackground(logits, placement, region, imageWidth, imageHeight, token);
-                    evidence[i] = new BubbleRegionEvidence(instance, clearBackground);
+                    evidence[i] = new BubbleRegionEvidence(instance, clearBackground, possibleBubble);
                 }
                 return evidence;
             }
@@ -111,31 +113,42 @@ internal static partial class MangaOcr
             }
         }
 
-        private static int? MatchRegion(int[] labels, HashSet<int> accepted, Bounds placement, MangaOcrRegion region,
-            int imageWidth, int imageHeight)
+        private static int? MatchRegion(int[] labels, HashSet<int> accepted, ReadOnlySpan<float> logits, Bounds placement,
+            MangaOcrRegion region, int imageWidth, int imageHeight, bool checkSound, out bool possibleBubble)
         {
-            if (accepted.Count == 0) return null;
-            int LabelAt(double x, double y)
+            possibleBubble = false;
+            if (accepted.Count == 0 && !checkSound) return null;
+
+            int CellAt(double x, double y)
             {
                 int column = placement.X + Math.Clamp((int)(x * placement.Width / imageWidth), 0, placement.Width - 1);
                 int row = placement.Y + Math.Clamp((int)(y * placement.Height / imageHeight), 0, placement.Height - 1);
-                return labels[row * ModelWidth + column];
+                return row * ModelWidth + column;
             }
 
             int label = 0;
             const int samples = 7;
             int support = 0;
+            int outline = 0;
             for (int y = 0; y < samples; y++)
             for (int x = 0; x < samples; x++)
             {
-                int candidate = LabelAt(region.X + (x + 0.5) * region.Width / samples,
+                int cell = CellAt(region.X + (x + 0.5) * region.Width / samples,
                     region.Y + (y + 0.5) * region.Height / samples);
+                int candidate = labels[cell];
+                if (checkSound && (candidate != 0 || logits[cell * 3 + 1] >= 0)) outline++;
                 if (!accepted.Contains(candidate)) continue;
-                if (label != 0 && label != candidate) return null;
+                if (label != 0 && label != candidate)
+                {
+                    possibleBubble = checkSound;
+                    return null;
+                }
                 label = candidate;
                 support++;
             }
-            // 至少四分之三采样点属于同一高置信实例，并拒绝跨另一个已确认实例的框。
+
+            // 少量内部或轮廓证据足以撤回只凭版式的判断，分组仍要求同一实例覆盖四分之三。
+            possibleBubble = outline >= 4;
             return support >= 37 ? label : null;
         }
 

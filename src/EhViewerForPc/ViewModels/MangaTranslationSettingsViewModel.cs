@@ -24,7 +24,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     private bool _isCancelling;
     private bool _offerRetry;
     private string _operationStatus = "正在检查本地资源…";
-    private string _bubbleModelStatus = "正在检查泡外拟声词过滤资源…";
+    private string _bubbleModelStatus = "正在检查泡外音效过滤的气泡模型…";
     private string _directoryError = "";
     private double _progress = -1;
 
@@ -321,8 +321,8 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     private void SetBubbleModelStatus(MangaBubbleModelStatus status) => BubbleModelStatus = status switch
     {
         MangaBubbleModelStatus.Ready => "泡外拟声词过滤资源已就绪。",
-        MangaBubbleModelStatus.Invalid => "泡外拟声词过滤未启用。模型目录中的 bubblepop.onnx 未通过校验，原文件已保留。",
-        _ => "泡外拟声词过滤未启用。准备或补齐模型时会尝试下载 BubblePop（约 3.75 MB）。",
+        MangaBubbleModelStatus.Invalid => "气泡模型未启用。模型目录中的 bubblepop.onnx 未通过校验，原文件已保留。",
+        _ => "气泡模型未启用。准备或补齐模型时会尝试下载 BubblePop（约 3.75 MB）。",
     };
 
     [RelayCommand]

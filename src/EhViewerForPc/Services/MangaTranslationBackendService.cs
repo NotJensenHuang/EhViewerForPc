@@ -122,7 +122,7 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
             }
             bool bubbleReady = await TryPrepareBubbleModelAsync(installer, models, token).ConfigureAwait(false);
             progress?.Report(new MangaTranslationInstallProgress(bubbleReady ? "本地识别与翻译模型已就绪。" :
-                "本地识别与翻译模型已就绪，泡外拟声词过滤未启用。", 1, MangaTranslationInstallStage.Completed));
+                "本地识别与翻译模型已就绪，气泡模型未启用。", 1, MangaTranslationInstallStage.Completed));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (MangaTranslationException) { throw; }
