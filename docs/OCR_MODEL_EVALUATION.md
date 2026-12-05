@@ -1,5 +1,7 @@
 # 漫画 OCR 模型评估
 
+> 本文保留 2026-11-26 的历史实现与实测。当前产品使用 PP-OCRv6 Manga 检测与 PaddleOCR-VL 1.8 识别，见[模型部署](MODEL_DEPLOYMENT.md)及[替换前实测](PaddleOCR-VL-1.8-漫画识别对照-2026-12-05.md)。
+
 评估日期为 2026-11-26。当前阅读器仍使用 PP-OCRv5。验证了 PP-OCRv6 Manga 的 C# ONNX 检测链和混合精度检测、识别链。选择默认模型还需要真实漫画页的同页对照，尤其是日语小字、艺术字、非日语文本及多行气泡。
 
 ## 当前链路
@@ -48,7 +50,7 @@ Windows x64、.NET SDK 11.0.100、ONNX Runtime 1.23、NVIDIA RTX 5070 Ti 16,303 
 
 ## 复现
 
-以下命令从仓库根目录执行。需要 .NET 11、Python 3.11 与 Pillow。准备 FP16 图需要 ONNX Python 包，评测本体使用既有 C# 推理。将 `$native` 指向应用所附的 `manga-native`，将 `$baseline` 指向含现有 `det.onnx`、`rec.onnx`、`rec-dict.txt` 的模型目录。所有测试资料写入忽略的 `.qa/`。
+以下命令适用于仍含 CTC 基线的历史 Git 提交 `4c8ae3a84379de89f2e26f7e99bf889b7b8308bd`，从其仓库根目录执行。需要 .NET 11、Python 3.11 与 Pillow。准备 FP16 图需要 ONNX Python 包，评测本体使用当时的 C# 推理。将 `$native` 指向历史版本所附的 `manga-native`，将 `$baseline` 指向含旧版 `det.onnx`、`rec.onnx`、`rec-dict.txt` 的模型目录。所有测试资料写入忽略的 `.qa/`。
 
 ```powershell
 $work = ".qa/ocr-candidates-20261126"

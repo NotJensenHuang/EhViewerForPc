@@ -198,6 +198,7 @@ public static class UiAuditService
                 }
             }
 
+            await Document(new MangaTranslationSettingsPage(shell.MangaTranslationSettings), "settings-manga-translation", variant);
             shell.Navigate("library"); await Task.Delay(250);
             var item = shell.Library.Galleries.FirstOrDefault(g => g.PageCount > 3);
             var merged = shell.Library.Galleries.FirstOrDefault(g => g.HasMultipleVersions);
@@ -277,6 +278,17 @@ public static class UiAuditService
                 extraReader.Close();
                 await Task.Delay(200);
             }
+        }
+
+        foreach (var (theme, themeName) in new[] { (AppTheme.Dark, "dark"), (AppTheme.Light, "light") })
+        foreach (var (width, height) in new[] { (920d, 760d), (740d, 760d), (640d, 760d), (540d, 420d) })
+        {
+            App.ApplyTheme(theme);
+            window.Width = width;
+            window.Height = height;
+            window.SetPaneOpenForAudit(width > 920);
+            await Document(new MangaTranslationSettingsPage(shell.MangaTranslationSettings),
+                "settings-manga-translation", FormattableString.Invariant($"{themeName}-{width:0}x{height:0}"));
         }
 
         await File.WriteAllTextAsync(Path.Combine(output, "audit.json"), JsonSerializer.Serialize(report, ReaderJsonContext.Default.UiAuditReport));

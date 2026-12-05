@@ -69,6 +69,9 @@ public partial class ReaderPage : DocumentPage
     private async void OnRetryTranslationWithScene(object? sender, RoutedEventArgs e) =>
         await _viewModel.RetryTranslationWithSceneAsync(GetCurrentTranslationImage());
 
+    private async void OnRetryTranslationGpu(object? sender, RoutedEventArgs e) =>
+        await _viewModel.RetryTranslationGpuAsync(_currentTranslationImage);
+
     private ReaderTranslationImage? GetCurrentTranslationImage()
     {
         if (!_loaded || _disposed) return null;

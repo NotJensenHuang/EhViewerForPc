@@ -45,6 +45,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="OcrBenchmark" />
     <ProjectReference Include="..\EhViewerForPc.Core\EhViewerForPc.Core.csproj" />
     <ProjectReference Include="..\EhViewerForPc.ImageSearch\EhViewerForPc.ImageSearch.csproj" />
   </ItemGroup>

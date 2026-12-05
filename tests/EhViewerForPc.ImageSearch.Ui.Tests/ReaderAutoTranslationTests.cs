@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
 using EhViewerForPc.Core.Models;
 using EhViewerForPc.Core.Online;
 using EhViewerForPc.Core.Storage;
@@ -155,13 +156,12 @@ public sealed class ReaderAutoTranslationTests
         {
             window.Show();
             var request = await fixture.Requests.Reader.ReadAsync(deadline.Token);
-            request.Completion.SetResult(new MangaTranslationResponse(1, 160, 240, MangaOcrOrt.Provider, null, [])
+            request.Completion.SetResult(new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 160, 240, [])
             {
                 OcrObservations =
                 [
                     new MangaOcrObservation(1, [new(5, 6), new(25, 6), new(25, 40), new(5, 40)],
-                        0.90f, "サ", 0.21f, "ザ", "ザ", 0.33f,
-                        MangaOcrDirection.Vertical, MangaOcrRegionType.Unclassified, true),
+                        0.90f, "ザ", MangaOcrDirection.Vertical, MangaOcrReview.Truncated),
                 ],
             });
 
@@ -171,8 +171,106 @@ public sealed class ReaderAutoTranslationTests
             page.ViewModel.OpenTranslationTextCommand.Execute(null);
             Assert.True(page.ViewModel.IsTranslationOpen);
             Assert.Contains("待核对 #1", page.ViewModel.TranslationText);
-            Assert.Contains("首次识别 サ", page.ViewModel.TranslationText);
+            Assert.Contains("识别达到长度上限", page.ViewModel.TranslationText);
+            Assert.DoesNotContain("置信度", page.ViewModel.TranslationText);
             Assert.Contains("ザ", page.ViewModel.TranslationText);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData("Light")]
+    [InlineData("Dark")]
+    public async Task CachedGpuFallbackCanBeRetriedAtMinimumWindowSize(string theme)
+    {
+        using var fixture = new Fixture();
+        fixture.Services.Settings.DefaultReadingMode = ReadingMode.Single;
+        fixture.Services.SaveReaderAutoTranslation(true);
+        using var page = fixture.CreateReader();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        window.RequestedThemeVariant = theme == "Light" ? Avalonia.Styling.ThemeVariant.Light : Avalonia.Styling.ThemeVariant.Dark;
+        try
+        {
+            window.Show();
+            var request = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.False(request.RetryGpu);
+            request.Completion.SetResult(FallbackResponse());
+            await WaitForAsync(() => page.ViewModel.HasTranslationGpuFallback, deadline.Token);
+            Assert.Contains("复用曾切换到 CPU", page.ViewModel.AutomaticTranslationStatus);
+            page.ViewModel.OpenTranslationTextCommand.Execute(null);
+            var button = page.FindControl<Button>("RetryTranslationGpuButton")!;
+            var details = page.FindControl<Expander>("TranslationExecutionExpander")!;
+            Assert.True(button.IsVisible);
+            Assert.True(button.IsEnabled);
+            Assert.True(details.IsVisible);
+            details.IsExpanded = true;
+            Assert.Contains("复用缓存", page.ViewModel.TranslationExecutionDetails);
+            Assert.Contains("PaddleOCR-VL 1.8", page.ViewModel.TranslationExecutionDetails);
+            Assert.Contains("ggml CPU", page.ViewModel.TranslationExecutionDetails);
+            Assert.Contains("GPU 显存不足", page.ViewModel.TranslationExecutionDetails);
+            Assert.Contains("DirectML · 某款独立显卡 · 12 ms", page.ViewModel.TranslationExecutionDetails);
+            Assert.Contains("Vulkan → ggml CPU · 某款独立显卡", page.ViewModel.TranslationExecutionDetails);
+
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var retry = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.True(retry.RetryGpu);
+            Assert.Equal(request.Image, retry.Image);
+            Assert.False(button.IsEnabled);
+            page.ViewModel.CancelTranslationCommand.Execute(null);
+            Assert.True(retry.Token.IsCancellationRequested);
+            retry.Completion.SetResult(Response("取消后迟到"));
+            await WaitForAsync(() => button.IsEnabled, deadline.Token);
+            Assert.Contains("原有译文", page.ViewModel.TranslationText);
+            Assert.DoesNotContain("迟到", page.ViewModel.TranslationText);
+
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var confirmed = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.True(confirmed.RetryGpu);
+            confirmed.Completion.SetResult(Response("新译文") with
+            {
+                Execution = [new(MangaInferenceStage.Recognition, MangaExecutionProvider.Vulkan, "某款独立显卡", 31, null)],
+            });
+            await WaitForAsync(() => !page.ViewModel.IsTranslationRunning, deadline.Token);
+            Assert.False(button.IsVisible);
+            Assert.Contains("Vulkan · 某款独立显卡 · 31 ms", page.ViewModel.TranslationExecutionDetails);
+            Assert.DoesNotContain("复用缓存", page.ViewModel.TranslationExecutionDetails);
+            Assert.Contains("新译文", page.ViewModel.TranslationText);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ChangingPagesCancelsGpuRetryAndIgnoresLateExecutionDetails()
+    {
+        using var fixture = new Fixture();
+        fixture.Services.Settings.DefaultReadingMode = ReadingMode.Single;
+        fixture.Services.SaveReaderAutoTranslation(true);
+        using var page = fixture.CreateReader();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        var window = new Window { Width = 740, Height = 600, Content = page };
+        try
+        {
+            window.Show();
+            var request = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            request.Completion.SetResult(FallbackResponse());
+            await WaitForAsync(() => page.ViewModel.HasTranslationGpuFallback, deadline.Token);
+            page.ViewModel.OpenTranslationTextCommand.Execute(null);
+            page.FindControl<Button>("RetryTranslationGpuButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var retry = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.True(page.ViewModel.TryNavigateToPageNumber(2));
+            Assert.True(retry.Token.IsCancellationRequested);
+            var second = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.False(second.RetryGpu);
+            Assert.NotEqual(retry.Image, second.Image);
+            retry.Completion.SetResult(FallbackResponse());
+            second.Completion.SetResult(Response("第二页"));
+            await WaitForAsync(() => !page.ViewModel.IsTranslationRunning, deadline.Token);
+            Assert.Empty(page.ViewModel.TranslationExecutionDetails);
+            Assert.False(page.ViewModel.HasTranslationGpuFallback);
+            Assert.Contains("第二页", page.ViewModel.TranslationText);
         }
         finally { window.Close(); }
     }
@@ -201,10 +299,22 @@ public sealed class ReaderAutoTranslationTests
     }
 
     private static MangaTranslationResponse Response(string text) =>
-        new(1, 160, 240, "fixture", "fixture", [new("原文", text, 8, 8, 80, 72)]) { TargetLanguage = "zh-CN" };
+        new(MangaTranslationResponse.CurrentSchemaVersion, 160, 240, [new("原文", text, 8, 8, 80, 72)]);
+
+    private static MangaTranslationResponse FallbackResponse() => Response("原有译文") with
+    {
+        ModelId = MangaTranslationModelOption.HyMangaId,
+        FromCache = true,
+        Execution =
+        [
+            new(MangaInferenceStage.Detection, MangaExecutionProvider.DirectMl, "某款独立显卡", 12, null),
+            new(MangaInferenceStage.Recognition, MangaExecutionProvider.Cpu, null, 1200, MangaGpuFailure.OutOfMemory),
+            new(MangaInferenceStage.Translation, MangaExecutionProvider.Mixed, "某款独立显卡", 1600, MangaGpuFailure.ExecutionFailed),
+        ],
+    };
 
     private sealed record Request(ReaderTranslationImage Image, MangaTranslationPageContext Context, CancellationToken Token,
-        TaskCompletionSource<MangaTranslationResponse> Completion);
+        bool RetryGpu, TaskCompletionSource<MangaTranslationResponse> Completion);
 
     private sealed class Fixture : IDisposable
     {
@@ -250,10 +360,11 @@ public sealed class ReaderAutoTranslationTests
             return new ReaderPage(new ReaderViewModel(Services, source, 1, TranslateAsync, static () => true));
         }
 
-        private Task<MangaTranslationResponse> TranslateAsync(ReaderTranslationImage image, MangaTranslationPageContext context, CancellationToken token)
+        private Task<MangaTranslationResponse> TranslateAsync(ReaderTranslationImage image, MangaTranslationPageContext context,
+            CancellationToken token, bool retryGpu)
         {
             var completion = new TaskCompletionSource<MangaTranslationResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!Requests.Writer.TryWrite(new Request(image, context, token, completion))) throw new InvalidOperationException();
+            if (!Requests.Writer.TryWrite(new Request(image, context, token, retryGpu, completion))) throw new InvalidOperationException();
             return completion.Task;
         }
 

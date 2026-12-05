@@ -9,7 +9,7 @@ namespace EhViewerForPc.ViewModels;
 
 public sealed partial class ReaderViewModel
 {
-    private readonly Func<ReaderTranslationImage, MangaTranslationPageContext, CancellationToken, Task<MangaTranslationResponse>> _translatePage;
+    private readonly Func<ReaderTranslationImage, MangaTranslationPageContext, CancellationToken, bool, Task<MangaTranslationResponse>> _translatePage;
     private readonly Func<bool> _hasTranslationModel;
     private readonly Guid _translationReader = Guid.NewGuid();
     private CancellationTokenSource? _translationJob;
@@ -23,6 +23,9 @@ public sealed partial class ReaderViewModel
     private MangaTranslationOverlay? _translationOverlay;
     private string _translationStatus = "";
     private string _translationText = "";
+    private string _translationExecutionDetails = "";
+    private bool _hasTranslationGpuFallback;
+    private bool _translationExecutionFromCache;
     private string _translationScene = "";
     private bool _usedTranslationScene;
 
@@ -36,7 +39,10 @@ public sealed partial class ReaderViewModel
 
     internal bool CanScheduleAutoTranslation => AutoTranslateReaderPages && _hasTranslationModel();
 
-    public string AutomaticTranslationStatus => _automaticTranslationStatus && !HasTranslationText ? TranslationStatus : "";
+    public string AutomaticTranslationStatus => !_automaticTranslationStatus ? "" :
+        HasTranslationGpuFallback ? (_translationExecutionFromCache ? "复用曾切换到 CPU 的翻译，可查看执行详情。" :
+            "有模型切换到 CPU，可查看执行详情。") :
+        HasTranslationText ? "" : TranslationStatus;
     public bool ShowAutomaticTranslationSettings => _automaticTranslationStatus && ShowTranslationSettings;
 
     public bool CanTranslateCurrentPage => !_disposed && HasPages && !IsCurrentPageMissing && !IsTranslationRunning &&
@@ -75,6 +81,7 @@ public sealed partial class ReaderViewModel
         {
             if (!SetProperty(ref _translationText, value)) return;
             OnPropertyChanged(nameof(HasTranslationText));
+            OnPropertyChanged(nameof(HasTranslationResult));
             OnPropertyChanged(nameof(AutomaticTranslationStatus));
         }
     }
@@ -99,6 +106,10 @@ public sealed partial class ReaderViewModel
         (_usedTranslationScene || !string.IsNullOrWhiteSpace(TranslationScene));
 
     public bool HasTranslationText => TranslationText.Length > 0;
+    public bool HasTranslationResult => HasTranslationText || HasTranslationExecution;
+    public bool HasTranslationExecution => TranslationExecutionDetails.Length > 0;
+    public string TranslationExecutionDetails => _translationExecutionDetails;
+    public bool HasTranslationGpuFallback => _hasTranslationGpuFallback;
     public bool HasImageTranslation => _translationOverlay is not null;
     public string TranslationImageButtonText => _showTranslatedImage ? "显示原图" : "显示译文";
     public MangaTranslationOverlay? ActiveTranslationOverlay => _showTranslatedImage ? _translationOverlay : null;
@@ -113,12 +124,12 @@ public sealed partial class ReaderViewModel
     }
 
     private Task<MangaTranslationResponse> TranslateWithReaderContextAsync(ReaderTranslationImage image,
-        MangaTranslationPageContext context, CancellationToken token) =>
-        _services.MangaTranslation.TranslateAsync(image, token, context);
+        MangaTranslationPageContext context, CancellationToken token, bool retryGpu) =>
+        _services.MangaTranslation.TranslateAsync(image, token, context, retryGpu);
 
     internal Task TranslateCurrentPageAsync(ReaderTranslationImage? image)
     {
-        if (image is { } current && _attemptedTranslationImage == current && HasTranslationText)
+        if (image is { } current && _attemptedTranslationImage == current && HasTranslationResult)
         {
             OpenTranslationText();
             return Task.CompletedTask;
@@ -135,6 +146,16 @@ public sealed partial class ReaderViewModel
         return TranslatePageAsync(image, currentImage: null, scene.Length == 0 ? null : scene);
     }
 
+    internal Task RetryTranslationGpuAsync(Func<ReaderTranslationImage?> currentImage)
+    {
+        ReaderTranslationImage? image = currentImage();
+        if (!HasTranslationGpuFallback || image is null || _attemptedTranslationImage != image)
+            return Task.CompletedTask;
+        string? scene = _usedTranslationScene ? TranslationScene.Trim() : null;
+        if (scene?.Any(char.IsControl) == true) return Task.CompletedTask;
+        return TranslatePageAsync(image, currentImage, scene, retryGpu: true);
+    }
+
     internal Task TranslatePageAutomaticallyAsync(ReaderTranslationImage image, Func<ReaderTranslationImage?> currentImage)
     {
         if (!CanScheduleAutoTranslation || image.IsAnimated || _attemptedTranslationImage == image)
@@ -143,16 +164,21 @@ public sealed partial class ReaderViewModel
         return TranslatePageAsync(image, currentImage);
     }
 
-    private async Task TranslatePageAsync(ReaderTranslationImage? image, Func<ReaderTranslationImage?>? currentImage, string? scene = null)
+    private async Task TranslatePageAsync(ReaderTranslationImage? image, Func<ReaderTranslationImage?>? currentImage, string? scene = null,
+        bool retryGpu = false)
     {
         if (!CanTranslateCurrentPage) return;
 
-        ResetTranslationOverlay();
+        if (!retryGpu)
+        {
+            ResetTranslationOverlay();
+            TranslationText = "";
+            UpdateTranslationExecution(null);
+        }
         ShowTranslationSettings = false;
-        bool automatic = currentImage is not null;
+        bool automatic = currentImage is not null && !retryGpu;
         SetAutomaticTranslationStatus(automatic);
         IsTranslationOpen = !automatic;
-        TranslationText = "";
         if (image is null)
         {
             TranslationStatus = "请在本页图片加载完成后重试。";
@@ -170,11 +196,11 @@ public sealed partial class ReaderViewModel
         _automaticTranslationJob = automatic;
         _translationJob = job;
         IsTranslationRunning = true;
-        TranslationStatus = "正在本机识别并翻译…";
+        TranslationStatus = retryGpu ? "正在重试 GPU…" : "正在本机识别并翻译…";
         try
         {
             var context = new MangaTranslationPageContext(_translationReader, CurrentPageNumber, scene);
-            MangaTranslationResponse result = await _translatePage(image.Value, context, job.Token);
+            MangaTranslationResponse result = await _translatePage(image.Value, context, job.Token, retryGpu);
             if (_translationJob != job) return;
             if (job.IsCancellationRequested)
             {
@@ -184,14 +210,17 @@ public sealed partial class ReaderViewModel
 
             if (currentImage is not null && currentImage() != image)
             {
-                _attemptedTranslationImage = null;
-                TranslationStatus = "";
+                CloseTranslation();
                 return;
             }
 
+            if (retryGpu) ResetTranslationOverlay();
+            _usedTranslationScene = scene is not null;
+            UpdateTranslationExecution(result);
             int reviewCount = result.OcrObservations.Count(static observation => observation.RequiresReview);
             if (result.Regions.Length == 0 && reviewCount == 0)
             {
+                TranslationText = "";
                 TranslationStatus = "本页未识别到文字。";
                 return;
             }
@@ -249,13 +278,12 @@ public sealed partial class ReaderViewModel
                 MangaOcrPoint point = observation.Polygon[0];
                 text.Append("待核对 #").Append(observation.Id)
                     .Append(" · 位置 ").Append((int)point.X).Append(", ").Append((int)point.Y)
-                    .Append(" · 置信度 ").AppendLine(observation.RecognitionConfidence.ToString("P0"));
-                text.Append(string.IsNullOrWhiteSpace(observation.FinalText) ? "未识别出文字" : observation.FinalText);
-                if (observation.CorrectedText is not null)
-                    text.AppendLine().Append("首次识别 ").Append(observation.OriginalText);
+                    .AppendLine();
+                if (observation.Review == MangaOcrReview.Truncated)
+                    text.AppendLine("识别达到长度上限。");
+                text.Append(observation.Text.Length == 0 ? "未识别出文字" : observation.Text);
             }
 
-            _usedTranslationScene = scene is not null;
             TranslationText = text.ToString();
             if (overlays.Count > 0)
             {
@@ -274,7 +302,7 @@ public sealed partial class ReaderViewModel
                     ProtectedImageBounds = protectedBounds,
                 };
                 _showTranslatedImage = true;
-                IsTranslationOpen = reviewCount > 0 && !automatic;
+                IsTranslationOpen = !automatic && (reviewCount > 0 || HasTranslationGpuFallback || retryGpu);
                 PublishTranslationOverlay();
             }
             else
@@ -334,13 +362,13 @@ public sealed partial class ReaderViewModel
     [RelayCommand]
     private void OpenTranslationText()
     {
-        if (HasTranslationText) IsTranslationOpen = true;
+        if (HasTranslationResult) IsTranslationOpen = true;
     }
 
     [RelayCommand]
     internal void CloseTranslationPanel()
     {
-        if (HasTranslationText) IsTranslationOpen = false;
+        if (HasTranslationResult) IsTranslationOpen = false;
         else
         {
             var attemptedImage = _attemptedTranslationImage;
@@ -377,7 +405,7 @@ public sealed partial class ReaderViewModel
             CancelAutomaticTranslation();
             SetAutomaticTranslationStatus(false);
         }
-        else if (!HasTranslationText)
+        else if (!HasTranslationResult)
         {
             _attemptedTranslationImage = null;
         }
@@ -410,6 +438,7 @@ public sealed partial class ReaderViewModel
         IsTranslationOpen = false;
         TranslationStatus = "";
         TranslationText = "";
+        UpdateTranslationExecution(null);
         _usedTranslationScene = false;
         TranslationScene = "";
         ShowTranslationSettings = false;
@@ -422,6 +451,72 @@ public sealed partial class ReaderViewModel
         _translationOverlay = null;
         _showTranslatedImage = false;
         PublishTranslationOverlay();
+    }
+
+    private void UpdateTranslationExecution(MangaTranslationResponse? result)
+    {
+        bool fromCache = result?.FromCache == true;
+        bool cacheChanged = _translationExecutionFromCache != fromCache;
+        _translationExecutionFromCache = fromCache;
+        string details = "";
+        bool fallback = false;
+        if (result is { Execution.Length: > 0 })
+        {
+            var text = new StringBuilder();
+            bool isJmanga = result.ModelId == MangaTranslationModelOption.JMangaId;
+            if (fromCache) text.AppendLine("复用缓存，以下为原执行记录。").AppendLine();
+            foreach (MangaStageExecution stage in result.Execution)
+            {
+                string model = stage.Stage switch
+                {
+                    MangaInferenceStage.Detection => "检测 · PP-OCRv6 Manga",
+                    MangaInferenceStage.Recognition => "识别 · PaddleOCR-VL 1.8",
+                    MangaInferenceStage.Bubble => "气泡分组 · BubblePop",
+                    MangaInferenceStage.Translation when isJmanga => "翻译 · JMangaTranslator-Fast",
+                    MangaInferenceStage.Translation when result.ModelId == MangaTranslationModelOption.HyMangaId => "翻译 · Hy-MT2 漫画日中微调",
+                    _ => "翻译",
+                };
+                string cpuBackend = stage.Stage == MangaInferenceStage.Recognition ||
+                    stage.Stage == MangaInferenceStage.Translation && !isJmanga ? "ggml CPU" : "ONNX Runtime CPU";
+                string backend = stage.Provider switch
+                {
+                    MangaExecutionProvider.DirectMl => "DirectML",
+                    MangaExecutionProvider.Vulkan => "Vulkan",
+                    MangaExecutionProvider.Mixed => MangaDevicePolicy.PreferredProvider(stage.Stage, isJmanga) == MangaExecutionProvider.Vulkan
+                        ? $"Vulkan → {cpuBackend}" : $"DirectML → {cpuBackend}",
+                    _ => cpuBackend,
+                };
+                string elapsed = stage.Milliseconds switch
+                {
+                    < 1 => "< 1 ms",
+                    < 1000 => $"{stage.Milliseconds:F0} ms",
+                    _ => $"{stage.Milliseconds / 1000:F2} s",
+                };
+                text.AppendLine(model).Append(backend);
+                if (stage.GpuName is { Length: > 0 } gpu) text.Append(" · ").Append(gpu);
+                text.Append(" · ").AppendLine(elapsed);
+                if (stage.Fallback is { } reason)
+                {
+                    fallback = true;
+                    text.AppendLine(reason switch
+                    {
+                        MangaGpuFailure.Unavailable => "已切换到 CPU，GPU 或驱动不可用。",
+                        MangaGpuFailure.OutOfMemory => "已切换到 CPU，GPU 显存不足。",
+                        MangaGpuFailure.DeviceLost => "已切换到 CPU，GPU 设备连接已丢失。",
+                        _ => "已切换到 CPU，GPU 推理失败。",
+                    });
+                }
+                text.AppendLine();
+            }
+            details = text.ToString().TrimEnd();
+        }
+        if (SetProperty(ref _translationExecutionDetails, details, nameof(TranslationExecutionDetails)))
+        {
+            OnPropertyChanged(nameof(HasTranslationExecution));
+            OnPropertyChanged(nameof(HasTranslationResult));
+        }
+        if (SetProperty(ref _hasTranslationGpuFallback, fallback, nameof(HasTranslationGpuFallback)) || cacheChanged)
+            OnPropertyChanged(nameof(AutomaticTranslationStatus));
     }
 
     internal static Rect? GetOverlaySpace(MangaTranslationResponse page, MangaTranslationRegion region,

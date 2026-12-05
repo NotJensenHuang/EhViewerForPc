@@ -6,12 +6,12 @@ public sealed record MangaTranslationModelOption(string Id, string Name, string 
     internal const string JMangaId = "jmanga-fast-v1";
     internal const string JMangaDirectory = "jmanga-v1";
     internal const string HyMangaId = "hy-mt2-manga-zh-hans";
-    internal bool UsesCpu => Id == JMangaId;
+    internal bool IsJmanga => Id == JMangaId;
     internal bool SupportsSceneContext => Id == QwenContextId;
 
     public static IReadOnlyList<MangaTranslationModelOption> Choices { get; } = Array.AsReadOnly<MangaTranslationModelOption>(
     [
-        new(JMangaId, "JMangaTranslator-Fast v1 · CPU · 约 1.55 GB", JMangaDirectory + "/onnx/encoder_fp32.onnx", 1_294_638_243),
+        new(JMangaId, "JMangaTranslator-Fast v1 · 约 1.55 GB", JMangaDirectory + "/onnx/encoder_fp32.onnx", 1_294_638_243),
         new(HyMangaId, "Hy-MT2 漫画日中微调（试用）· 约 1.13 GB", "manga-zh-Hans-v1-Q4_K_M.gguf", 1_133_080_416),
     ]);
 

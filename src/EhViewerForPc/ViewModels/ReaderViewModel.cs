@@ -70,7 +70,7 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
     }
 
     internal ReaderViewModel(AppServices services, IReaderSource source, int? initialPageNumber,
-        Func<ReaderTranslationImage, MangaTranslationPageContext, CancellationToken, Task<MangaTranslationResponse>>? translatePage,
+        Func<ReaderTranslationImage, MangaTranslationPageContext, CancellationToken, bool, Task<MangaTranslationResponse>>? translatePage,
         Func<bool> hasTranslationModel)
     {
         _services = services;

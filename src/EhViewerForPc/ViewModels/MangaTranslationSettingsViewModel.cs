@@ -98,7 +98,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     public bool CanSelectModel => CanEditDirectory && Models.Count > 0;
     public bool CanInstall => SelectedModel is not null && CanEditDirectory && _nativeLibrariesAvailable && !HasUnsavedDirectory && !HasDirectoryError;
     public bool CanCheckResources => CanEditDirectory && !HasUnsavedDirectory;
-    public bool RequiresNonCommercialLicense => SelectedModel?.UsesCpu == true;
+    public bool RequiresNonCommercialLicense => SelectedModel?.IsJmanga == true;
     public bool CanCancel => IsInstalling && !_isCancelling;
     public string InstallLabel => RequiresNonCommercialLicense && !IsReady
         ? "同意许可并准备模型"
@@ -187,7 +187,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             {
                 string directory = _backend.GetModelDirectory(configured);
                 EnsureOutsideLibrary(directory, protectedRoots);
-                bool native = MangaTranslationBackendService.HasNativeLibraries(model);
+                bool native = MangaTranslationBackendService.HasNativeLibraries();
                 return (Directory: directory, Native: native, Ready: native && _backend.IsReady(configured, model));
             }, _lifetime.Token);
             if (_disposed) return;
@@ -206,7 +206,8 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             SetRetryLabel(false);
             OperationStatus = model is null ? "请先选择一个本地翻译候选模型。" :
                 result.Ready ? "本地资源已就绪，可以在阅读器翻译本页。" : result.Native
-                ? "本地模型尚未准备完整。" : MangaTranslationBackendService.MissingNativeLibrariesMessage;
+                ? "请准备 PaddleOCR-VL 1.8 与所选翻译模型。已通过校验的文件会复用。"
+                : MangaTranslationBackendService.MissingNativeLibrariesMessage;
         }
         catch (OperationCanceledException) when (_disposed) { }
         catch (MangaTranslationException ex)

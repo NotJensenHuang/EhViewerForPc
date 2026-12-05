@@ -148,7 +148,11 @@ def score(truth_path, predictions_path, crops):
             if i in matched_observations or j in matched_targets:
                 continue
             o = observations[i]
-            rows.append((targets[j], o["FinalText"], o["OriginalText"], True, o["RequiresReview"]))
+            if "Review" in o:
+                rows.append((targets[j], o["Text"], None, True, o["Review"] != 0))
+            else:
+                # preserve reproducibility of recorded historical results
+                rows.append((targets[j], o["FinalText"], o["OriginalText"], True, o["RequiresReview"]))
             rows[-1][0]["directionMatch"] = o["Direction"] == targets[j]["direction"]
             matched_observations.add(i)
             matched_targets.add(j)
@@ -166,7 +170,7 @@ def score(truth_path, predictions_path, crops):
             "matched": len(matches),
             "matchedCer": sum(edits(row, row[1]) for row in matches) / chars if chars else None,
             "firstPassCer": (sum(edits(row, row[2]) for row in matches) / chars
-                             if chars and not crops else None),
+                             if chars and all(row[2] is not None for row in matches) else None),
             "matchedWer": (sum(distance(normalized(row[0]["text"]).split(), normalized(row[1]).split()) for row in matches)
                            / sum(len(normalized(row[0]["text"]).split()) for row in matches) if chars else None),
             "pageCer": sum(edits(row, "" if row[4] else row[1]) for row in group) / count_chars(group),

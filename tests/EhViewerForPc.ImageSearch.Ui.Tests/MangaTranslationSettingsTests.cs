@@ -94,6 +94,8 @@ public sealed class MangaTranslationSettingsTests
             Assert.Equal([MangaTranslationModelOption.JMangaId, MangaTranslationModelOption.HyMangaId],
                 picker.Items.Cast<MangaTranslationModelOption>().Select(model => model.Id).ToArray());
             Assert.Null(picker.SelectedItem);
+            Assert.Contains(page.GetVisualDescendants().OfType<SelectableTextBlock>(),
+                text => text.Text?.Contains("共用 PaddleOCR-VL 1.8", StringComparison.Ordinal) == true);
         }
         finally { window.Close(); }
     }
@@ -112,13 +114,13 @@ public sealed class MangaTranslationSettingsTests
                 cancelStarted.TrySetResult();
                 finishCancellation.Wait(TimeSpan.FromSeconds(4));
             });
-            reporter.Report(new MangaTranslationInstallProgress("正在下载 rec.onnx（1 MB / 16 MB）", .25,
-                MangaTranslationInstallStage.Downloading, "rec.onnx", 1_000_000, 16_000_000));
+            reporter.Report(new MangaTranslationInstallProgress("正在下载 PaddleOCR-VL-1.8-GGUF.gguf（1 MB / 936 MB）", .25,
+                MangaTranslationInstallStage.Downloading, "paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf", 1_000_000, 935_768_736));
             await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
         }, TestModel);
         viewModel.PropertyChanged += (_, change) =>
         {
-            if (change.PropertyName == nameof(viewModel.OperationStatus) && viewModel.OperationStatus.Contains("rec.onnx"))
+            if (change.PropertyName == nameof(viewModel.OperationStatus) && viewModel.OperationStatus.Contains("PaddleOCR-VL-1.8-GGUF.gguf"))
                 progressShown.TrySetResult();
         };
 
@@ -127,7 +129,7 @@ public sealed class MangaTranslationSettingsTests
         Assert.True(viewModel.CanCancel);
         await progressShown.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.Equal(.25, viewModel.Progress);
-        Assert.Contains("1 MB / 16 MB", viewModel.OperationStatus);
+        Assert.Contains("1 MB / 936 MB", viewModel.OperationStatus);
 
         try
         {
@@ -150,14 +152,40 @@ public sealed class MangaTranslationSettingsTests
     {
         using var fixture = new SettingsFixture();
         using var viewModel = new MangaTranslationSettingsViewModel(fixture.Services, static (_, _, _) =>
-            Task.FromException(new MangaTranslationException("下载 det.onnx 时连接超时，请重试。")), TestModel);
+            Task.FromException(new MangaTranslationException("下载 manga-det-v6.onnx 时连接超时，请重试。")), TestModel);
 
         await viewModel.InstallCommand.ExecuteAsync(null);
 
         Assert.True(viewModel.CanInstall);
         Assert.False(viewModel.CanCancel);
         Assert.Equal("重试准备模型", viewModel.InstallLabel);
-        Assert.Contains("det.onnx", viewModel.OperationStatus);
+        Assert.Contains("manga-det-v6.onnx", viewModel.OperationStatus);
+    }
+
+    [AvaloniaFact]
+    public async Task ExistingOcrFilesStillAllowPreparingTheSelectedModel()
+    {
+        using var fixture = new SettingsFixture();
+        var model = MangaTranslationModelOption.Choices.Single(option => option.Id == MangaTranslationModelOption.HyMangaId);
+        fixture.Services.SaveTranslationModel(model);
+        string directory = fixture.Services.Settings.MangaTranslationModelDirectory!;
+        Directory.CreateDirectory(directory);
+        string oldRecognizer = Path.Combine(directory, "rec.onnx");
+        File.WriteAllText(oldRecognizer, "旧识别权重");
+        string? openedDirectory = null;
+        using var viewModel = new MangaTranslationSettingsViewModel(fixture.Services, (configured, _, _) =>
+        {
+            openedDirectory = configured;
+            return Task.CompletedTask;
+        }, model);
+
+        Assert.True(viewModel.CanInstall);
+        Assert.Equal("下载并准备模型", viewModel.InstallLabel);
+        await viewModel.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(directory, openedDirectory);
+        Assert.Equal(model, viewModel.SelectedModel);
+        Assert.Equal("旧识别权重", File.ReadAllText(oldRecognizer));
     }
 
     private static MangaTranslationModelOption TestModel { get; } = new("test-model", "Test model", "test.gguf", 1);

@@ -19,11 +19,14 @@ internal static class MangaTranslationWorker
     public const int OcrFailed = 5;
     public const int TranslationFailed = 6;
     internal const int Canceled = 7;
+    private const string DeviceRecoveryVariable = "EHVIEWER_MANGA_WORKER_DEVICE_RECOVERY";
     internal const string SessionMode = "--session";
     internal const string TargetLanguage = "zh-CN";
+    private const int MaxReferenceCharacters = 512;
     internal static readonly UTF8Encoding PipeEncoding = new(false, true);
 
-    internal static ProcessStartInfo CreateStartInfo(string snapshot, MangaTranslationBackendPaths resources, bool persistent = false)
+    internal static ProcessStartInfo CreateStartInfo(string snapshot, MangaTranslationBackendPaths resources,
+        bool persistent = false, IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu = null)
     {
         string executable = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "EhViewerForPc.exe");
         var start = new ProcessStartInfo(executable)
@@ -38,6 +41,10 @@ internal static class MangaTranslationWorker
         };
         // llama.cpp 的显式设备环境变量会绕过软件 Vulkan 设备的默认过滤。
         start.Environment.Remove("GGML_VK_VISIBLE_DEVICES");
+        start.Environment.Remove(DeviceRecoveryVariable);
+        if (persistent && recoverOnCpu is { Count: > 0 })
+            start.Environment[DeviceRecoveryVariable] = string.Join(',',
+                recoverOnCpu.Select(item => FormattableString.Invariant($"{(int)item.Key}:{(int)item.Value}")));
         // dotnet 启动的托管版本需要显式传入应用程序集。NativeAOT 直接启动当前 exe。
         if (string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase))
             start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "EhViewerForPc.dll"));
@@ -69,16 +76,47 @@ internal static class MangaTranslationWorker
         if (!persistent && !IsLocalImage(image)) return InvalidImage;
         if (!HasLocalResources(models, native)) return ResourcesUnavailable;
 
-        using var session = new InferenceSession(models, native, model);
+        IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu = persistent
+            ? ReadDeviceRecovery(Environment.GetEnvironmentVariable(DeviceRecoveryVariable)) : null;
+        using var session = new InferenceSession(models, native, model, recoverOnCpu);
         if (persistent) return RunSessionAsync(session).GetAwaiter().GetResult();
-        int code = session.Infer(image, CancellationToken.None, out MangaTranslationResponse? response);
-        if (response is not null)
+        int code;
+        MangaTranslationResponse? response;
+        try { code = session.Infer(image, new MangaPageExecution(), CancellationToken.None, out response); }
+        catch (MangaStageDeviceLostException ex)
+        {
+            return Fail(ex.Stage == MangaInferenceStage.Translation ? TranslationFailed : OcrFailed, ex);
+        }
+        if (code == 0 && response is not null)
         {
             using Stream output = Console.OpenStandardOutput();
             JsonSerializer.Serialize(output, response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
             output.WriteByte((byte)'\n');
         }
         return code;
+    }
+
+    private static IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? ReadDeviceRecovery(string? configuration)
+    {
+        if (configuration is null or { Length: 0 or > 15 }) return null;
+        var stages = new Dictionary<MangaInferenceStage, MangaGpuFailure>();
+        foreach (string item in configuration.Split(','))
+        {
+            if (item.Length != 3 || item[1] != ':' || !TryParseStage(item.AsSpan(0, 1), out MangaInferenceStage stage))
+                return null;
+            var reason = (MangaGpuFailure)(item[2] - '0');
+            if (reason is not (MangaGpuFailure.DeviceLost or MangaGpuFailure.ExecutionFailed) || !stages.TryAdd(stage, reason))
+                return null;
+        }
+        return stages;
+    }
+
+    internal static bool TryParseStage(ReadOnlySpan<char> text, out MangaInferenceStage stage)
+    {
+        bool parsed = int.TryParse(text, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int value);
+        stage = (MangaInferenceStage)value;
+        return parsed && Enum.IsDefined(stage);
     }
 
     private static bool HasLocalResources(string models, string native) =>
@@ -101,12 +139,19 @@ internal static class MangaTranslationWorker
         {
             await foreach (WorkerJob job in jobs.Reader.ReadAllAsync().ConfigureAwait(false))
             {
-                int code;
-                MangaTranslationResponse? response;
+                int code = OcrFailed;
+                MangaTranslationResponse? response = null;
+                MangaInferenceStage? lostDevice = null;
+                var execution = new MangaPageExecution((stage, provider) =>
+                {
+                    output.WriteLine(FormattableString.Invariant($"p {(int)stage} {(int)provider}"));
+                    output.Flush();
+                });
                 try
                 {
-                    code = session.Infer(job.Image, job.Cancellation.Token, out response, job.Context, job.UsePriorPage);
+                    code = session.Infer(job.Image, execution, job.Cancellation.Token, out response, job.Context, job.UsePriorPage, job.RestoredSummary);
                 }
+                catch (MangaStageDeviceLostException ex) { lostDevice = ex.Stage; }
                 finally
                 {
                     lock (gate)
@@ -116,11 +161,13 @@ internal static class MangaTranslationWorker
                     }
                 }
 
-                // 一行一页，JSON 转义了正文中的换行，父进程始终只持有一个待处理请求。
-                string frame = response is null ? code.ToString(System.Globalization.CultureInfo.InvariantCulture) :
+                // 阶段通知后只有一条终止帧。父进程始终只持有一个待处理页。
+                string frame = lostDevice is { } stage ? FormattableString.Invariant($"d {(int)stage}") :
+                    code != 0 || response is null ? code.ToString(System.Globalization.CultureInfo.InvariantCulture) :
                     "0 " + JsonSerializer.Serialize(response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
                 await output.WriteLineAsync(frame).ConfigureAwait(false);
                 await output.FlushAsync().ConfigureAwait(false);
+                if (lostDevice is not null) return 0;
             }
             await commands.ConfigureAwait(false);
             return 0;
@@ -145,8 +192,9 @@ internal static class MangaTranslationWorker
                             continue;
                         }
                         if (active is not null || line.Length > 32767) break;
-                        if (!TryParsePage(line, out string page, out MangaTranslationPageContext context, out bool usePriorPage)) break;
-                        active = new WorkerJob(page, new CancellationTokenSource(), context, usePriorPage);
+                        if (!TryParsePage(line, out string page, out MangaTranslationPageContext context, out bool usePriorPage, out string? restoredSummary))
+                            break;
+                        active = new WorkerJob(page, new CancellationTokenSource(), context, usePriorPage, restoredSummary);
                         if (!jobs.Writer.TryWrite(active))
                         {
                             active.Cancellation.Dispose();
@@ -166,19 +214,24 @@ internal static class MangaTranslationWorker
         }
     }
 
-    internal static bool TryParsePage(string line, out string page, out MangaTranslationPageContext context, out bool usePriorPage)
+    internal static bool TryParsePage(string line, out string page, out MangaTranslationPageContext context, out bool usePriorPage) =>
+        TryParsePage(line, out page, out context, out usePriorPage, out _);
+
+    internal static bool TryParsePage(string line, out string page, out MangaTranslationPageContext context,
+        out bool usePriorPage, out string? restoredSummary)
     {
         string[] request = line.Split('\t');
         page = request[0];
         context = default;
         usePriorPage = false;
+        restoredSummary = null;
         if (request.Length == 1) return true;
-        if (request.Length is not (4 or 5) || request[3] is not ("0" or "1") ||
+        if (request.Length is not (4 or 5 or 6) || request[3] is not ("0" or "1") ||
             !Guid.TryParseExact(request[1], "N", out Guid scope) || scope == Guid.Empty ||
             !int.TryParse(request[2], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out int number) || number < 1) return false;
         string? scene = null;
-        if (request.Length == 5)
+        if (request.Length >= 5)
         {
             if (request[4].Length > 960) return false;
             Span<byte> sceneBytes = stackalloc byte[720];
@@ -188,23 +241,40 @@ internal static class MangaTranslationWorker
             if (scene.Length > MangaTranslationPageContext.MaximumSceneLength || scene.Any(char.IsControl)) return false;
             scene = scene.Trim();
         }
+        if (request.Length == 6)
+        {
+            if (request[3] != "1" || number <= 1 || request[5].Length > 2048) return false;
+            Span<byte> summaryBytes = stackalloc byte[1536];
+            if (!Convert.TryFromBase64String(request[5], summaryBytes, out int length)) return false;
+            try { restoredSummary = PipeEncoding.GetString(summaryBytes[..length]); }
+            catch (DecoderFallbackException) { return false; }
+            if (restoredSummary.Length > MaxReferenceCharacters || string.IsNullOrWhiteSpace(restoredSummary))
+                return false;
+        }
         context = new MangaTranslationPageContext(scope, number, scene);
         usePriorPage = request[3] == "1";
         return true;
     }
 
-    private sealed record WorkerJob(string Image, CancellationTokenSource Cancellation, MangaTranslationPageContext Context, bool UsePriorPage);
+    private sealed record WorkerJob(string Image, CancellationTokenSource Cancellation, MangaTranslationPageContext Context,
+        bool UsePriorPage, string? RestoredSummary);
 
-    private sealed class InferenceSession(string models, string native, MangaTranslationModelOption model) : IDisposable
+    private sealed class InferenceSession(string models, string native, MangaTranslationModelOption model,
+        IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu) : IDisposable
     {
         private readonly bool _timings = Environment.GetEnvironmentVariable("EHVIEWER_MANGA_TRANSLATION_TIMINGS") == "1";
         private MangaOcr.Engine? _ocr;
-        private LocalGgufTranslator? _translator;
-        private JMangaTranslator? _jManga;
+        private readonly MangaInferenceSlot<LocalGgufTranslator> _translator = new(MangaInferenceStage.Translation,
+            MangaDevicePolicy.PreferredProvider(MangaInferenceStage.Translation, model.IsJmanga), static item => item.GpuName,
+            initialFallback: MangaWorkerRecoveryBudget.FailureFor(recoverOnCpu, MangaInferenceStage.Translation));
+        private readonly MangaInferenceSlot<JMangaTranslator> _jManga = new(MangaInferenceStage.Translation,
+            MangaDevicePolicy.PreferredProvider(MangaInferenceStage.Translation, model.IsJmanga), static item => item.GpuName,
+            initialFallback: MangaWorkerRecoveryBudget.FailureFor(recoverOnCpu, MangaInferenceStage.Translation));
         private DialoguePage _latest;
         private DialoguePage _older;
 
-        internal int Infer(string image, CancellationToken token, out MangaTranslationResponse? response, MangaTranslationPageContext context = default, bool usePriorPage = false)
+        internal int Infer(string image, MangaPageExecution execution, CancellationToken token, out MangaTranslationResponse? response,
+            MangaTranslationPageContext context = default, bool usePriorPage = false, string? restoredSummary = null)
         {
             response = null;
             if (!IsLocalImage(image)) return InvalidImage;
@@ -215,8 +285,8 @@ internal static class MangaTranslationWorker
             try
             {
                 token.ThrowIfCancellationRequested();
-                _ocr ??= new MangaOcr.Engine(models, native, useDirectMl: !model.UsesCpu);
-                ocr = _ocr.Read(image, token);
+                _ocr ??= new MangaOcr.Engine(models, native, recoverOnCpu: recoverOnCpu);
+                ocr = _ocr.Read(image, execution, token);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -226,39 +296,47 @@ internal static class MangaTranslationWorker
             catch (MangaTranslationException ex) when (ex.RequiresSetup) { return ResourcesUnavailable; }
             catch (FileNotFoundException) { return InvalidImage; }
             catch (InvalidDataException) { return InvalidImage; }
-            catch (Exception ex) { return Fail(OcrFailed, ex); }
+            catch (Exception ex) when (ex is not MangaStageDeviceLostException) { return Fail(OcrFailed, ex); }
 
             long ocrDone = Stopwatch.GetTimestamp();
             long translationReady = ocrDone;
-            bool coldModel = _translator is null && _jManga is null && ocr.Regions.Count > 0;
+            bool coldModel = _translator.Session is null && _jManga.Session is null && ocr.Regions.Count > 0;
             try
             {
                 token.ThrowIfCancellationRequested();
                 if (ocr.Regions.Count == 0)
                 {
-                    response = BuildResponse(ocr, null, null, model);
+                    response = BuildResponse(ocr, null, model);
                 }
-                else if (model.UsesCpu)
+                else if (model.IsJmanga)
                 {
-                    JMangaTranslator translator = _jManga ??= JMangaTranslator.Load(native,
-                        Path.Combine(models, MangaTranslationModelOption.JMangaDirectory), token);
-                    translationReady = Stopwatch.GetTimestamp();
-                    response = BuildResponse(ocr, JMangaTranslator.Provider, text => translator.Translate(text, token), model);
+                    string directory = Path.Combine(models, MangaTranslationModelOption.JMangaDirectory);
+                    response = BuildResponse(ocr, text => _jManga.Run(execution,
+                        useGpu => JMangaTranslator.Load(native, directory, useGpu, token),
+                        translator =>
+                        {
+                            MarkTranslationReady();
+                            return translator.Translate(text, token);
+                        }, token), model);
                 }
                 else
                 {
-                    LocalGgufTranslator translator = _translator ??= LocalGgufTranslator.Load(native, models, model, token);
-                    translationReady = Stopwatch.GetTimestamp();
-                    string previous = PreviousDialogue(context, usePriorPage);
+                    string previous = restoredSummary ?? PreviousDialogue(context, usePriorPage);
                     MangaTranslationContextSources[]? regionContext = model.SupportsSceneContext
                         ? new MangaTranslationContextSources[ocr.Regions.Count] : null;
-                    response = BuildResponse(ocr, translator.Device, null, model, (text, index, reviewed) =>
+                    response = BuildResponse(ocr, null, model, (text, index, reviewed) =>
                     {
                         (string reference, MangaTranslationContextSources sources) = GetPageContext(ocr.Regions, index,
                             reviewed, previous, model.SupportsSceneContext, context.Scene);
                         try
                         {
-                            string output = translator.Translate(text, reference, token);
+                            string output = _translator.Run(execution,
+                                useGpu => LocalGgufTranslator.Load(native, models, model, useGpu, token),
+                                translator =>
+                                {
+                                    MarkTranslationReady();
+                                    return translator.Translate(text, reference, token);
+                                }, token);
                             if (regionContext is not null) regionContext[index] = sources;
                             return output;
                         }
@@ -283,7 +361,8 @@ internal static class MangaTranslationWorker
                 }
 
                 token.ThrowIfCancellationRequested();
-                RememberPage(context, response, usePriorPage);
+                response = response with { Execution = execution.Snapshot() };
+                RememberPage(context, response, usePriorPage, restoredSummary);
                 if (_timings)
                 {
                     long translationDone = Stopwatch.GetTimestamp();
@@ -294,7 +373,12 @@ internal static class MangaTranslationWorker
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return Canceled; }
             catch (MangaTranslationException ex) when (ex.RequiresSetup) { return ResourcesUnavailable; }
-            catch (Exception ex) { return Fail(TranslationFailed, ex); }
+            catch (Exception ex) when (ex is not MangaStageDeviceLostException) { return Fail(TranslationFailed, ex); }
+
+            void MarkTranslationReady()
+            {
+                if (translationReady == ocrDone) translationReady = Stopwatch.GetTimestamp();
+            }
         }
 
         private string PreviousDialogue(MangaTranslationPageContext context, bool usePriorPage)
@@ -306,7 +390,7 @@ internal static class MangaTranslationWorker
             return "";
         }
 
-        private void RememberPage(MangaTranslationPageContext context, MangaTranslationResponse response, bool usePriorPage)
+        private void RememberPage(MangaTranslationPageContext context, MangaTranslationResponse response, bool usePriorPage, string? restoredSummary)
         {
             if (context.Reader == Guid.Empty)
             {
@@ -314,19 +398,19 @@ internal static class MangaTranslationWorker
                 return;
             }
             // 同页重试替换当前页，不挤掉之前的相邻页。
-            string text = PreviousDialogue(context, usePriorPage);
+            string text = restoredSummary ?? PreviousDialogue(context, usePriorPage);
             _older = text.Length == 0 ? default : new(context.Reader, context.Page - 1, text);
-            _latest = new(context.Reader, context.Page, MangaTranslationWorker.RememberPage(response, model.SupportsSceneContext));
+            _latest = new(context.Reader, context.Page, BuildPageSummary(response, model.SupportsSceneContext));
         }
 
         private readonly record struct DialoguePage(Guid Reader, int Number, string Text);
 
         public void Dispose()
         {
-            try { _translator?.Dispose(); }
+            try { _translator.Dispose(); }
             finally
             {
-                try { _jManga?.Dispose(); }
+                try { _jManga.Dispose(); }
                 finally { _ocr?.Dispose(); }
             }
         }
@@ -362,7 +446,7 @@ internal static class MangaTranslationWorker
         return (text.ToString(), sources);
     }
 
-    private static string RememberPage(MangaTranslationResponse response, bool sourceOnly)
+    internal static string BuildPageSummary(MangaTranslationResponse response, bool sourceOnly)
     {
         var text = new StringBuilder(480);
         IEnumerable<MangaTranslationRegion> regions = response.Regions;
@@ -398,7 +482,7 @@ internal static class MangaTranslationWorker
         return text.AsSpan(0, char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit);
     }
 
-    internal static MangaTranslationResponse BuildResponse(MangaOcrResult ocr, string? device, Func<string, string>? translate,
+    internal static MangaTranslationResponse BuildResponse(MangaOcrResult ocr, Func<string, string>? translate,
         MangaTranslationModelOption? model = null,
         Func<string, int, IReadOnlyList<MangaTranslationRegion>, string>? translateInContext = null)
     {
@@ -417,7 +501,7 @@ internal static class MangaTranslationWorker
                 try { translated = (translateInContext?.Invoke(original, i, regions) ?? translate!(original)).Trim(); }
                 catch (MangaTranslationRegionLimitException ex) { rejectedOutput = ex.PartialTranslation; }
                 review = ReviewOutput(original, translated);
-                if (review == MangaTranslationRegionReview.None && model?.UsesCpu == true &&
+                if (review == MangaTranslationRegionReview.None && model?.IsJmanga == true &&
                     translate is not null && translateInContext is null &&
                     TryFindCollapsedDialogue(ocr, region, original, translated, out string first, out string second))
                 {
@@ -467,7 +551,7 @@ internal static class MangaTranslationWorker
                     regions[i] = regions[i] with { Review = MangaTranslationRegionReview.Duplicate };
             }
         }
-        return new MangaTranslationResponse(1, ocr.Width, ocr.Height, ocr.Provider, device, regions)
+        return new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, ocr.Width, ocr.Height, regions)
         {
             OcrObservations = ocr.Observations,
             RawDetections = ocr.RawDetections,
@@ -495,8 +579,8 @@ internal static class MangaTranslationWorker
         foreach (MangaOcrObservation observation in ocr.Observations)
         {
             if (observation.RequiresReview || observation.Direction != MangaOcrDirection.Vertical) continue;
-            if (observation.Id == firstId) first = observation.FinalText.Trim();
-            else if (observation.Id == secondId) second = observation.FinalText.Trim();
+            if (observation.Id == firstId) first = observation.Text.Trim();
+            else if (observation.Id == secondId) second = observation.Text.Trim();
         }
 
         ReadOnlySpan<char> firstStem = first.AsSpan().TrimEnd(DialoguePauses);

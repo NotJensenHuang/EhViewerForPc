@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace EhViewerForPc.Services;
 
 // 像素坐标对应应用方向校正后的输入，区块已经按阅读顺序排列。
@@ -16,17 +18,19 @@ internal readonly record struct MangaOcrPoint(float X, float Y);
 internal sealed record MangaOcrDetection(int Id, MangaOcrPoint[] Polygon, float Confidence);
 
 internal enum MangaOcrDirection { Horizontal, Vertical, Inclined }
-internal enum MangaOcrRegionType { Unclassified }
+internal enum MangaOcrReview { None, NoText, Truncated }
 
 internal sealed record MangaOcrObservation(int Id, MangaOcrPoint[] Polygon, float DetectionConfidence,
-    string OriginalText, float OriginalConfidence, string? CorrectedText, string FinalText, float RecognitionConfidence,
-    MangaOcrDirection Direction, MangaOcrRegionType Type, bool RequiresReview)
+    string Text, MangaOcrDirection Direction, MangaOcrReview Review)
 {
     public int[] OriginalDetectionIds { get; init; } = [];
     public int? BubbleInstanceId { get; init; }
+
+    [JsonIgnore]
+    public bool RequiresReview => Review != MangaOcrReview.None;
 }
 
-internal sealed record MangaOcrResult(int Width, int Height, IReadOnlyList<MangaOcrRegion> Regions, string Provider)
+internal sealed record MangaOcrResult(int Width, int Height, IReadOnlyList<MangaOcrRegion> Regions)
 {
     public MangaOcrDetection[] RawDetections { get; init; } = [];
     public MangaOcrObservation[] Observations { get; init; } = [];

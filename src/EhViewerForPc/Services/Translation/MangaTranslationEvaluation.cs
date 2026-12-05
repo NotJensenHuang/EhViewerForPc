@@ -24,9 +24,11 @@ internal static class MangaTranslationEvaluation
         {
             if (!MangaTranslationAssetInstaller.VerifyTranslationWeightAsync(models, model, stop.Token).GetAwaiter().GetResult())
                 return MangaTranslationWorker.ResourcesUnavailable;
-            using var translator = model.UsesCpu ? null : LocalGgufTranslator.Load(native, models, model, stop.Token);
-            using var jmanga = model.UsesCpu ? JMangaTranslator.Load(native,
-                Path.Combine(models, MangaTranslationModelOption.JMangaDirectory), stop.Token) : null;
+            const MangaInferenceStage stage = MangaInferenceStage.Translation;
+            using var translator = model.IsJmanga ? null : new MangaInferenceSlot<LocalGgufTranslator>(stage,
+                MangaDevicePolicy.PreferredProvider(stage, model.IsJmanga), static session => session.GpuName);
+            using var jmanga = model.IsJmanga ? new MangaInferenceSlot<JMangaTranslator>(stage,
+                MangaDevicePolicy.PreferredProvider(stage, model.IsJmanga), static session => session.GpuName) : null;
             using var reader = new StreamReader(cases, MangaTranslationWorker.PipeEncoding);
             if (reader.ReadLine() is not { } header ||
                 !header.StartsWith("case_id\tsource_lang\ttarget_lang\tcontext_mode\tcontext\tsource\treference", StringComparison.Ordinal))
@@ -43,6 +45,7 @@ internal static class MangaTranslationEvaluation
                 long start = Stopwatch.GetTimestamp();
                 string translated = "";
                 string status = "review";
+                var execution = new MangaPageExecution();
                 try
                 {
                     if (jmanga is not null && fields[3] != "single")
@@ -51,15 +54,18 @@ internal static class MangaTranslationEvaluation
                     }
                     else
                     {
-                        translated = jmanga is not null ? jmanga.Translate(fields[5], stop.Token) :
-                            translator!.Translate(fields[5], fields[3] == "single" ? "" : fields[4], stop.Token);
+                        translated = jmanga is not null ? jmanga.Run(execution,
+                            gpu => JMangaTranslator.Load(native, Path.Combine(models, MangaTranslationModelOption.JMangaDirectory), gpu, stop.Token),
+                            session => session.Translate(fields[5], stop.Token), stop.Token) :
+                            translator!.Run(execution, gpu => LocalGgufTranslator.Load(native, models, model, gpu, stop.Token),
+                                session => session.Translate(fields[5], fields[3] == "single" ? "" : fields[4], stop.Token), stop.Token);
                         if (MangaTranslationWorker.ReviewOutput(fields[5], translated) == MangaTranslationRegionReview.None)
                             status = "ok";
                     }
                 }
                 catch (MangaTranslationRegionLimitException ex) { translated = ex.PartialTranslation ?? ""; }
                 var result = new MangaTranslationEvaluationRow(fields[0], model.Id, fields[3], translated,
-                    Stopwatch.GetElapsedTime(start).TotalMilliseconds, status);
+                    Stopwatch.GetElapsedTime(start).TotalMilliseconds, status, execution.Snapshot());
                 output.WriteLine(JsonSerializer.Serialize(result, MangaTranslationEvaluationJsonContext.Default.MangaTranslationEvaluationRow));
             }
             return 0;
@@ -76,7 +82,7 @@ internal static class MangaTranslationEvaluation
 }
 
 internal sealed record MangaTranslationEvaluationRow(string CaseId, string ModelId, string ContextMode, string Output,
-    double ElapsedMs, string Status);
+    double ElapsedMs, string Status, MangaStageExecution[] Execution);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(MangaTranslationEvaluationRow))]

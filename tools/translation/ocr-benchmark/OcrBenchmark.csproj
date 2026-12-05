@@ -8,7 +8,6 @@
     <PublishAot>false</PublishAot>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="SkiaSharp" />
-    <Compile Include="../../../src/EhViewerForPc/Services/Translation/MangaOcr*.cs" />
+    <ProjectReference Include="../../../src/EhViewerForPc/EhViewerForPc.csproj" AdditionalProperties="PublishAot=false" />
   </ItemGroup>
 </Project>

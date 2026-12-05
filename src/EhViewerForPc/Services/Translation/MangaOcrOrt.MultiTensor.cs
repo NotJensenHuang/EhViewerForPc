@@ -21,8 +21,10 @@ internal sealed unsafe partial class MangaOcrOrt
         private readonly nint[] _inputNames;
         private readonly nint[] _outputNames;
         private nint _session;
+        internal bool IsGpuVerified { get; private set; }
 
-        internal MultiTensorSession(MangaOcrOrt runtime, string path, string[] inputNames, string[] outputNames)
+        internal MultiTensorSession(MangaOcrOrt runtime, string path, string[] inputNames, string[] outputNames,
+            int fixedSourceLength = 0)
         {
             _runtime = runtime;
             _inputNames = new nint[inputNames.Length];
@@ -34,11 +36,23 @@ internal sealed unsafe partial class MangaOcrOrt
                 runtime.Check(((delegate* unmanaged<nint, int, nint>)runtime.At(Slot.SetIntraOpNumThreads))(
                     options, Math.Clamp(Environment.ProcessorCount, 1, 6)));
                 runtime.Check(((delegate* unmanaged<nint, int, nint>)runtime.At(Slot.SetInterOpNumThreads))(options, 1));
-                runtime.Check(((delegate* unmanaged<nint, nint>)runtime.At(Slot.DisableMemPattern))(options));
+                runtime.Check(((delegate* unmanaged<nint, int, nint>)runtime.At(Slot.SetSessionExecutionMode))(options, 0));
+                if (runtime._useDirectMl)
+                {
+                    runtime.ConfigureDirectMl(options);
+                    if (fixedSourceLength > 0)
+                    {
+                        // JManga 编码器的动态维名为 L。固定长度使 DirectML 合并完整计算图。
+                        fixed (byte* axis = "L\0"u8)
+                            runtime.Check(((delegate* unmanaged<nint, byte*, long, nint>)runtime.At(Slot.AddFreeDimensionOverrideByName))(
+                                options, axis, fixedSourceLength));
+                    }
+                }
+                else runtime.Check(((delegate* unmanaged<nint, nint>)runtime.At(Slot.DisableMemPattern))(options));
                 nint session = 0;
                 fixed (char* file = path)
                 {
-                    runtime.Check(((delegate* unmanaged<nint, char*, nint, nint*, nint>)runtime.At(Slot.CreateSession))(
+                    runtime.CheckDevice(((delegate* unmanaged<nint, char*, nint, nint*, nint>)runtime.At(Slot.CreateSession))(
                         runtime._environment, file, options, &session));
                 }
                 _session = session;
@@ -69,13 +83,15 @@ internal sealed unsafe partial class MangaOcrOrt
             }
         }
 
-        internal void Run(ReadOnlySpan<TensorInput> tensors, TensorOutputReader read)
+        internal void Run(ReadOnlySpan<TensorInput> tensors, TensorOutputReader read, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             if (tensors.Length != _inputNames.Length) throw new ArgumentException(nameof(tensors));
             Span<nint> inputs = stackalloc nint[_inputNames.Length];
             Span<nint> outputs = stackalloc nint[_outputNames.Length];
             inputs.Clear();
             outputs.Clear();
+            nint options = 0;
             try
             {
                 for (int i = 0; i < tensors.Length; i++)
@@ -90,22 +106,27 @@ internal sealed unsafe partial class MangaOcrOrt
                     }
                     inputs[i] = value;
                 }
+                options = _runtime.CreateRunOptions(token);
+                using CancellationTokenRegistration cancellation = _runtime.RegisterTermination(token, options);
                 fixed (nint* inputNames = _inputNames)
                 fixed (nint* outputNames = _outputNames)
                 fixed (nint* inputValues = inputs)
                 fixed (nint* outputValues = outputs)
                 {
-                    _runtime.Check(((delegate* unmanaged<nint, nint, nint*, nint*, nuint, nint*, nuint, nint*, nint>)
-                        _runtime.At(Slot.Run))(_session, 0, inputNames, inputValues, (nuint)inputs.Length,
-                            outputNames, (nuint)outputs.Length, outputValues));
+                    nint status = ((delegate* unmanaged<nint, nint, nint*, nint*, nuint, nint*, nuint, nint*, nint>)
+                        _runtime.At(Slot.Run))(_session, options, inputNames, inputValues, (nuint)inputs.Length,
+                            outputNames, (nuint)outputs.Length, outputValues);
+                    _runtime.CheckRun(status, token);
                 }
                 for (int i = 0; i < outputs.Length; i++)
                     ReadOutput(outputs[i], i, read);
+                IsGpuVerified = _runtime._useDirectMl;
             }
             finally
             {
                 foreach (nint value in outputs) _runtime.Release(Slot.ReleaseValue, value);
                 foreach (nint value in inputs) _runtime.Release(Slot.ReleaseValue, value);
+                _runtime.Release(Slot.ReleaseRunOptions, options);
             }
         }
 

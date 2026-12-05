@@ -395,9 +395,11 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
         foreach (MangaTranslationModelOption model in MangaTranslationModelOption.Choices.Concat(MangaTranslationModelOption.EvaluationOnly))
         {
             if (assets.Count(asset => asset.Group == model.Id && asset.Name == model.FileName && asset.Bytes == model.Bytes) != 1 ||
-                assets.Count(asset => asset.Group == model.Id) != (model.UsesCpu ? 9 : 1))
+                assets.Count(asset => asset.Group == model.Id) != (model.IsJmanga ? 9 : 1))
                 throw new InvalidDataException("内置翻译模型清单与可选模型不一致。");
         }
+        if (assets.Count(asset => asset.Group == "model") != 3)
+            throw new InvalidDataException("内置文字识别资源清单不完整。");
         if (assets.Select(asset => asset.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != assets.Count)
             throw new InvalidDataException("内置翻译资源路径重复。");
         return assets.ToArray();
@@ -405,6 +407,12 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
 
     private static bool IsAssetPath(string group, string name)
     {
+        if (group == "model")
+        {
+            return name is "manga-det-v6.onnx" or "paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
+                or "paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf";
+        }
+
         if (group == MangaTranslationModelOption.JMangaId)
         {
             const string prefix = MangaTranslationModelOption.JMangaDirectory + "/";

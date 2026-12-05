@@ -168,6 +168,8 @@
             <ProgressBar IsVisible="{Binding IsTranslationRunning}" IsIndeterminate="True" Height="4" />
             <Button Content="打开翻译设置" Click="OnMangaTranslationSettings" IsVisible="{Binding ShowTranslationSettings}"
                     AutomationProperties.AutomationId="Reader.OpenTranslationSettings" />
+            <Button x:Name="RetryTranslationGpuButton" Content="重试 GPU" Click="OnRetryTranslationGpu" IsVisible="{Binding HasTranslationGpuFallback}"
+                    IsEnabled="{Binding CanTranslateCurrentPage}" AutomationProperties.AutomationId="Reader.RetryTranslationGpu" />
             <StackPanel IsVisible="{Binding SupportsTranslationScene}" Spacing="6">
               <TextBox Text="{Binding TranslationScene, Mode=TwoWay}" MaxLength="{Binding MaximumTranslationSceneLength}"
                        PlaceholderText="本页场景说明（可选）" AutomationProperties.Name="本页场景说明"
@@ -177,8 +179,15 @@
             </StackPanel>
           </StackPanel>
           <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <SelectableTextBlock Text="{Binding TranslationText}" TextWrapping="Wrap"
-                                 AutomationProperties.AutomationId="Reader.TranslationText" />
+            <StackPanel Spacing="8">
+              <Expander x:Name="TranslationExecutionExpander" Header="执行详情" IsVisible="{Binding HasTranslationExecution}"
+                        AutomationProperties.AutomationId="Reader.TranslationExecution">
+                <SelectableTextBlock Text="{Binding TranslationExecutionDetails}" TextWrapping="Wrap"
+                                     AutomationProperties.AutomationId="Reader.TranslationExecutionDetails" />
+              </Expander>
+              <SelectableTextBlock Text="{Binding TranslationText}" TextWrapping="Wrap" IsVisible="{Binding HasTranslationText}"
+                                   AutomationProperties.AutomationId="Reader.TranslationText" />
+            </StackPanel>
           </ScrollViewer>
         </Grid>
       </Border>
@@ -194,7 +203,7 @@
                    FontFamily="{DynamicResource AppMonoFont}" VerticalAlignment="Center" MinWidth="64"
                    TextAlignment="Right" />
         <StackPanel Grid.Column="7" Orientation="Horizontal" Margin="10,0,0,0" Spacing="6"
-                    IsVisible="{Binding HasTranslationText}">
+                    IsVisible="{Binding HasTranslationResult}">
           <Button Content="{Binding TranslationImageButtonText}" Command="{Binding ToggleTranslationImageCommand}"
                   IsVisible="{Binding HasImageTranslation}" AutomationProperties.AutomationId="Reader.ToggleTranslationImage" />
           <Button Content="双语文本" Command="{Binding OpenTranslationTextCommand}"

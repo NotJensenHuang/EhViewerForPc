@@ -1,4 +1,4 @@
-"""Prepare the pinned PP-OCRv6 model layout for the C# experiment."""
+"""Prepare PP-OCRv6 models and optional PP-OCRv5 baselines for the 2026-11-26 CTC benchmark."""
 import argparse
 import shutil
 from pathlib import Path
@@ -36,7 +36,7 @@ def wrap_half_interface(source, destination):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--half-recognizer", action="store_true")

@@ -11,7 +11,7 @@ public sealed class JMangaDialogueRecoveryTests
     {
         var requests = new List<string>();
         MangaTranslationResponse response = MangaTranslationWorker.BuildResponse(Page("待って・", "だめ…"),
-            JMangaTranslator.Provider, source =>
+            source =>
             {
                 requests.Add(source);
                 return source switch
@@ -36,7 +36,7 @@ public sealed class JMangaDialogueRecoveryTests
     {
         int calls = 0;
         MangaTranslationResponse response = MangaTranslationWorker.BuildResponse(Page("待って…", "待って‥"),
-            JMangaTranslator.Provider, _ =>
+            _ =>
             {
                 calls++;
                 return "等等……等等……";
@@ -52,7 +52,7 @@ public sealed class JMangaDialogueRecoveryTests
     public void FailedRetryLeavesAmbiguousWholeCandidateForReview()
     {
         MangaTranslationResponse response = MangaTranslationWorker.BuildResponse(Page("待って・", "だめ…"),
-            JMangaTranslator.Provider, source => source switch
+            source => source switch
             {
                 "待って・" => "等等……",
                 "だめ…" => "だめ…",
@@ -69,7 +69,7 @@ public sealed class JMangaDialogueRecoveryTests
     {
         int calls = 0;
         MangaTranslationResponse response = MangaTranslationWorker.BuildResponse(Page("買い物に", "行こう…"),
-            JMangaTranslator.Provider, _ =>
+            _ =>
             {
                 calls++;
                 return "去吧……去吧……";
@@ -85,7 +85,7 @@ public sealed class JMangaDialogueRecoveryTests
             {
                 SourceRegionIds = [2, 1],
                 BubbleInterior = new(12, 15, 70, 100),
-            }], MangaOcrOrt.CpuProvider)
+            }])
         {
             Observations =
             [
@@ -95,6 +95,5 @@ public sealed class JMangaDialogueRecoveryTests
         };
 
     private static MangaOcrObservation Observation(int id, string text) =>
-        new(id, [], 1, text, 1, null, text, 1, MangaOcrDirection.Vertical,
-            MangaOcrRegionType.Unclassified, false);
+        new(id, [], 1, text, MangaOcrDirection.Vertical, MangaOcrReview.None);
 }

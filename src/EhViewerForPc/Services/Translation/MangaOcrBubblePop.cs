@@ -6,7 +6,7 @@ namespace EhViewerForPc.Services;
 internal static partial class MangaOcr
 {
     // 作者 ONNX 的固定输入是按比例缩放并补白后的灰度 NHWC 张量。
-    private sealed class BubblePop(MangaOcrOrt runtime, MangaOcrOrt.Session session) : IDisposable
+    private static class BubblePop
     {
         private const string FileName = "bubblepop.onnx";
         private const string Sha256 = "6a3973677f55b4cac1618714e0565af5f41c9a2158068353abd98e115de4e319";
@@ -14,29 +14,23 @@ internal static partial class MangaOcr
         private const int ModelHeight = 1024;
         private const int PixelCount = ModelWidth * ModelHeight;
 
-        internal static BubblePop? TryOpen(string modelDirectory, string runtimeDirectory)
+        internal static string? GetVerifiedModelPath(string modelDirectory)
         {
             string path = Path.Combine(modelDirectory, FileName);
-            MangaOcrOrt? runtime = null;
             try
             {
                 if (!MangaTranslationBackendService.IsLocalFile(path, 3_752_020)) return null;
                 using FileStream file = File.OpenRead(path);
-                if (!Convert.ToHexString(SHA256.HashData(file)).Equals(Sha256, StringComparison.OrdinalIgnoreCase))
-                    return null;
-
-                runtime = new MangaOcrOrt(runtimeDirectory, useDirectMl: false);
-                return new BubblePop(runtime, runtime.Open(path, ""));
+                return Convert.ToHexString(SHA256.HashData(file)).Equals(Sha256, StringComparison.OrdinalIgnoreCase) ? path : null;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
-                DllNotFoundException or MangaTranslationException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                runtime?.Dispose();
                 return null;
             }
         }
 
-        internal int?[] FindMemberships(ImagePixels image, List<MangaOcrRegion> regions, CancellationToken token)
+        internal static int?[] FindMemberships(MangaOcrOrt.Session session, ImagePixels image,
+            List<MangaOcrRegion> regions, CancellationToken token)
         {
             int imageWidth = image.Width;
             int imageHeight = image.Height;
@@ -63,7 +57,7 @@ internal static partial class MangaOcr
                 }
 
                 return session.RunGrayscaleImage(input, ModelWidth, ModelHeight,
-                    (logits, shape) => ReadMemberships(logits, shape, placement, regions, imageWidth, imageHeight, token));
+                    (logits, shape) => ReadMemberships(logits, shape, placement, regions, imageWidth, imageHeight, token), token);
             }
             finally { ArrayPool<float>.Shared.Return(buffer); }
         }
@@ -158,11 +152,5 @@ internal static partial class MangaOcr
         }
 
         private static double Sigmoid(float logit) => 1.0 / (1.0 + Math.Exp(-logit));
-
-        public void Dispose()
-        {
-            try { session.Dispose(); }
-            finally { runtime.Dispose(); }
-        }
     }
 }

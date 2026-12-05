@@ -1,4 +1,4 @@
-"""Run local crop recognizers against the identical PNG crop directory."""
+"""Reproduce the historical standalone crop comparison on a shared set of PNGs."""
 import argparse
 import hashlib
 import json
@@ -91,7 +91,7 @@ def main():
 
     sys.stdout.reconfigure(encoding="utf-8")
     builders = {"baberu": baberu, "hayai": hayai, "manga-ocr": manga_ocr, "ppocr": ppocr}
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", choices=builders)
     parser.add_argument("model_directory", type=Path)
     parser.add_argument("crop_directory", type=Path)

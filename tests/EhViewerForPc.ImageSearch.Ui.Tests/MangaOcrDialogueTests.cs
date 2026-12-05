@@ -58,7 +58,7 @@ public sealed class MangaOcrDialogueTests
         var token = TestContext.Current.CancellationToken;
         IReadOnlyList<MangaOcrRegion> grouped = MangaOcr.ArrangeDialogue([second, first], pixels, size, size, size * 4, token);
         var phrases = new List<string>();
-        var response = MangaTranslationWorker.BuildResponse(new MangaOcrResult(size, size, grouped, MangaOcrOrt.Provider), null, text =>
+        var response = MangaTranslationWorker.BuildResponse(new MangaOcrResult(size, size, grouped), text =>
         {
             phrases.Add(text);
             return "早上好";

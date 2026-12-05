@@ -1,5 +1,19 @@
 # 变更记录
 
+## 2026-12-05 漫画翻译默认使用 GPU
+
+- `MangaTranslationWorker.cs` 各模型优先尝试 DirectML 或 Vulkan，遇到可确认的 GPU 故障时，受影响的模型使用同权重切换 CPU。
+- `MangaOcrOrt.DirectMl.cs`、`LlamaNative.cs` 优先选择高性能显卡并报告实际推理设备。
+- `ReaderPage.axaml` 展示各模型的实际后端、显卡、阶段耗时、缓存来源和回退原因，并提供本页「重试 GPU」。
+- `MangaTranslationSettingsPage.axaml` 说明默认使用 GPU 和回退规则，保留非商用权重许可流程。
+
+## 2026-12-05 漫画文字识别采用 PaddleOCR-VL 1.8
+
+- `MangaOcr.cs` 使用 PP-OCRv6 Manga 检测和 PaddleOCR-VL 1.8 BF16 裁块识别，保留气泡归组与阅读顺序。
+- `backend-assets.tsv` 与漫画翻译安装器下载并校验新版共用 OCR 资源，现有翻译权重校验通过后复用，磁盘上的旧 OCR 文件保留。
+- 漫画翻译设置提示补装共用 OCR 资源及所需空间，双语文本显示空读数或达到生成上限的复核原因。
+- 实际权重安装、模型切换和全新 Windows x64 发行产物的验证见[漫画 OCR 替换与 NativeAOT 验证](漫画OCR替换与NativeAOT验证-2026-12-05.md)。
+
 ## 2026-12-01 设置分类栏采用 TabStrip
 
 - `SettingsPage.axaml` 与 `Theme.axaml` 使用 FluentAvalonia 主题提供的 `TabStrip` 样式显示分类与选中标识，窄窗口内分类可换行。

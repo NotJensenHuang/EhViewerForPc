@@ -1,5 +1,7 @@
 # 漫画 OCR、翻译与图上显示架构审计
 
+> 本文记录历史处理链。当前 OCR 使用 PP-OCRv6 Manga 与 PaddleOCR-VL 1.8，见[模型部署](MODEL_DEPLOYMENT.md)。
+
 审计基线为 `de758cf`。本报告对应任务书第一阶段，末节保留先前停用旧模型的回归记录。当前候选与质量改动见[实现报告](IMPLEMENTATION_REPORT.md)和[基准与验收矩阵](BENCHMARK_REPORT.md)。
 
 ## 实际调用链

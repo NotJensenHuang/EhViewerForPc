@@ -16,6 +16,7 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly LlamaNative _native;
+    private readonly bool _useGpu;
     private nint _model;
     private nint _context;
     private nint _vocabulary;
@@ -32,20 +33,28 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
     private int _promptCapacity;
     private bool _disposed;
 
-    private LocalGgufTranslator(LlamaNative native) => _native = native;
+    private LocalGgufTranslator(LlamaNative native, bool useGpu)
+    {
+        _native = native;
+        _useGpu = useGpu;
+    }
 
-    internal string Device => _native.DeviceName;
+    internal string Device => _useGpu ? _native.DeviceName : "CPU";
+    internal string? GpuName => _useGpu ? _native.DeviceDescription : null;
     internal int OffloadedLayers { get; private set; }
 
     internal static LocalGgufTranslator Load(string runtimeDirectory, string modelDirectory, MangaTranslationModelOption model,
-        CancellationToken token)
+        CancellationToken token) => Load(runtimeDirectory, modelDirectory, model, useGpu: true, token);
+
+    internal static LocalGgufTranslator Load(string runtimeDirectory, string modelDirectory, MangaTranslationModelOption model,
+        bool useGpu, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         string modelPath = Path.Combine(modelDirectory, model.FileName);
         if (!MangaTranslationBackendService.IsLocalFile(modelPath, model.Bytes))
             throw new MangaTranslationException("本地翻译模型未准备完整。", requiresSetup: true);
 
-        var translator = new LocalGgufTranslator(LlamaNative.Get(runtimeDirectory));
+        var translator = new LocalGgufTranslator(LlamaNative.Get(runtimeDirectory), useGpu);
         try
         {
             translator.LoadModel(modelPath, model, token);
@@ -72,31 +81,28 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
         var state = new ModelLoadState(token);
         _loadStateHandle = GCHandle.Alloc(state);
         _devices = (nint*)NativeMemory.AllocZeroed(2, (nuint)sizeof(nint));
-        _devices[0] = _native.Device;
+        _devices[0] = _useGpu ? _native.Device : 0;
         LlamaNative.ModelParameters modelParameters = _native.DefaultModelParameters();
         modelParameters.Devices = (nint)_devices;
-        modelParameters.GpuLayers = -1; // 卸载所选 Vulkan 设备支持的全部层。
+        modelParameters.GpuLayers = _useGpu ? -1 : 0;
         modelParameters.ProgressCallback = (nint)(delegate* unmanaged[Cdecl]<float, nint, byte>)&CheckModelProgress;
         modelParameters.ProgressData = GCHandle.ToIntPtr(_loadStateHandle);
         byte[] path = Encoding.UTF8.GetBytes(modelPath + '\0');
         lock (_native.ModelLoadGate)
         {
             token.ThrowIfCancellationRequested();
-            nint priorLog;
-            nint priorData;
-            _native.GetLog(&priorLog, &priorData);
-            _native.SetLog((nint)(delegate* unmanaged[Cdecl]<int, nint, nint, void>)&ObserveModelLoad, modelParameters.ProgressData);
-            try
+            using var diagnostics = _useGpu ? new LlamaNative.GpuDiagnostics(_native, checkPlacement: true) : null;
+            fixed (byte* nativePath = path) _model = _native.ModelLoad(nativePath, modelParameters);
+            token.ThrowIfCancellationRequested();
+            const string message = "无法加载本地翻译模型。";
+            if (_model == 0) throw diagnostics?.LoadError(message) ?? new MangaTranslationException(message);
+            if (diagnostics is { } gpuLoad)
             {
-                fixed (byte* nativePath = path) _model = _native.ModelLoad(nativePath, modelParameters);
+                if (!gpuLoad.HasDeviceModel)
+                    throw new MangaGpuException(gpuLoad.Failure ?? MangaGpuFailure.ExecutionFailed, "Vulkan 未加载本地翻译模型的全部层。");
+                OffloadedLayers = gpuLoad.OffloadedLayers;
             }
-            finally { _native.SetLog(priorLog, priorData); }
         }
-
-        token.ThrowIfCancellationRequested();
-        if (_model == 0 || state.OffloadedLayers <= 0)
-            throw new MangaTranslationException("本地翻译模型未能加载到 Vulkan GPU。请检查显卡驱动和可用显存。");
-        OffloadedLayers = state.OffloadedLayers;
 
         _vocabulary = _native.GetVocabulary(_model);
         if (_vocabulary == 0)
@@ -136,13 +142,17 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
         parameters.BatchSize = BatchTokens;
         parameters.MicroBatchSize = BatchTokens;
         parameters.SequenceCount = 1;
-        parameters.Threads = Math.Min(Environment.ProcessorCount, 4);
+        parameters.Threads = Math.Min(Environment.ProcessorCount, _useGpu ? 4 : 8);
         parameters.BatchThreads = parameters.Threads;
-        token.ThrowIfCancellationRequested();
-        _context = _native.ContextCreate(_model, parameters);
-        token.ThrowIfCancellationRequested();
-        if (_context == 0)
-            throw new MangaTranslationException("无法创建 Vulkan 翻译上下文。请检查可用显存后重试。");
+        lock (_native.ModelLoadGate)
+        {
+            token.ThrowIfCancellationRequested();
+            using var diagnostics = _useGpu ? new LlamaNative.GpuDiagnostics(_native) : null;
+            _context = _native.ContextCreate(_model, parameters);
+            token.ThrowIfCancellationRequested();
+            const string message = "无法创建本地翻译上下文。";
+            if (_context == 0) throw diagnostics?.LoadError(message) ?? new MangaTranslationException(message);
+        }
         _memory = _native.GetMemory(_context);
         _batchSize = (int)Math.Min(_native.GetBatchSize(_context), BatchTokens);
         _promptCapacity = (int)Math.Min(_native.GetContextSize(_context), ContextTokens) - OutputTokens;
@@ -185,7 +195,22 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
         if (string.IsNullOrWhiteSpace(text))
             throw new MangaTranslationException("当前对白为空。");
         if (text.Length > ContextTokens) throw new MangaTranslationRegionLimitException();
+        if (!_useGpu) return TranslateRegion(text, context, token);
 
+        lock (_native.ModelLoadGate)
+        {
+            using var diagnostics = new LlamaNative.GpuDiagnostics(_native);
+            try { return TranslateRegion(text, context, token); }
+            catch (MangaTranslationException ex) when (diagnostics.Failure.HasValue)
+            {
+                token.ThrowIfCancellationRequested();
+                throw new MangaGpuException(diagnostics.Failure.Value, ex.Message, ex);
+            }
+        }
+    }
+
+    private string TranslateRegion(string text, string context, CancellationToken token)
+    {
         int[] prompt = ArrayPool<int>.Shared.Rent(_promptCapacity);
         try
         {
@@ -233,8 +258,8 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
         token.ThrowIfCancellationRequested();
         int result;
         fixed (int* pointer = input) result = _native.Decode(_context, _native.BatchGetOne(pointer, input.Length));
-        if (result != 0) throw new MangaTranslationException("Vulkan 本地翻译推理失败。");
         token.ThrowIfCancellationRequested();
+        if (result != 0) throw new MangaTranslationException("本地翻译推理失败。");
     }
 
     private string Generate(CancellationToken token)
@@ -305,26 +330,6 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
         catch { return 0; }
     }
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void ObserveModelLoad(int level, nint message, nint statePointer)
-    {
-        if (level != 2 || message == 0) return; // GGML_LOG_LEVEL_INFO
-        try
-        {
-            const string prefix = "offloaded ";
-            string? log = Marshal.PtrToStringUTF8(message);
-            if (log is null || !log.EndsWith(" layers to GPU\n", StringComparison.Ordinal)) return;
-            int start = log.IndexOf(prefix, StringComparison.Ordinal);
-            if (start < 0) return;
-            start += prefix.Length;
-            int end = log.IndexOf('/', start);
-            if (end > start && int.TryParse(log.AsSpan(start, end - start), out int count) &&
-                GCHandle.FromIntPtr(statePointer).Target is ModelLoadState state)
-                state.OffloadedLayers = count;
-        }
-        catch { /* 禁止异常越过原生回调边界。 */ }
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
@@ -355,6 +360,5 @@ internal sealed unsafe class LocalGgufTranslator : IDisposable
     private sealed class ModelLoadState(CancellationToken token)
     {
         internal CancellationToken Token { get; } = token;
-        internal int OffloadedLayers;
     }
 }

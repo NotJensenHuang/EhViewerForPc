@@ -42,16 +42,33 @@ public sealed class MangaTranslationWorkerTests
     }
 
     [Fact]
-    public void CpuPageIpcRequiresTheMatchingOnnxBackend()
+    public void IpcAcceptsIndependentStagesAndValidatesTheChosenTranslationBackend()
     {
-        var page = new MangaOcrResult(30, 40, [new(1, 1, 10, 20, "そうだね")], MangaOcrOrt.CpuProvider);
-        var response = MangaTranslationWorker.BuildResponse(page, JMangaTranslator.Provider, _ => "没错");
+        var polygon = new MangaOcrPoint[] { new(1, 1), new(10, 1), new(10, 20), new(1, 20) };
+        var line = new MangaOcrRegion(1, 1, 10, 20, "そうだね") { SourceRegionIds = [1] };
+        var page = new MangaOcrResult(30, 40, [line])
+        {
+            Observations = [new(1, polygon, 0.9f, line.Text, MangaOcrDirection.Vertical, MangaOcrReview.None)],
+        };
+        var response = MangaTranslationWorker.BuildResponse(page, _ => "没错",
+            MangaTranslationModelOption.Find(MangaTranslationModelOption.JMangaId)) with
+        {
+            Execution =
+            [
+                new(MangaInferenceStage.Detection, MangaExecutionProvider.DirectMl, "测试 GPU", 90, null),
+                new(MangaInferenceStage.Recognition, MangaExecutionProvider.Vulkan, "测试 GPU", 114, null),
+                new(MangaInferenceStage.Translation, MangaExecutionProvider.Cpu, null, 307, MangaGpuFailure.OutOfMemory),
+            ],
+            FromCache = true,
+        };
         string json = JsonSerializer.Serialize(response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
         var parsed = MangaTranslationService.ParseResponse(json, 30, 40);
+        Assert.False(parsed.FromCache);
         Assert.Equal("没错", Assert.Single(parsed.Regions).TranslatedText);
-        Assert.Equal(JMangaTranslator.Provider, parsed.TranslationBackend);
+        Assert.Equal(response.Execution, parsed.Execution);
 
-        string mismatched = json.Replace(JMangaTranslator.Provider, "Vulkan0", StringComparison.Ordinal);
+        response.Execution[2] = response.Execution[2] with { Provider = MangaExecutionProvider.Vulkan, Fallback = null };
+        string mismatched = JsonSerializer.Serialize(response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
         Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(mismatched, 30, 40));
     }
 
@@ -59,12 +76,12 @@ public sealed class MangaTranslationWorkerTests
     public void PageIpcCarriesPixelBoundsAndOnlyOverlaysChangedTranslations()
     {
         var page = new MangaOcrResult(200, 300,
-            [new MangaOcrRegion(12, 23, 30, 45, "あいう"), new MangaOcrRegion(60, 50, 10, 70, "ＡＢＣ")], MangaOcrOrt.Provider);
-        var response = MangaTranslationWorker.BuildResponse(page, "Vulkan0", text => text == "あいう" ? "你好" : "abc  ");
+            [new MangaOcrRegion(12, 23, 30, 45, "あいう"), new MangaOcrRegion(60, 50, 10, 70, "ＡＢＣ")]);
+        var response = MangaTranslationWorker.BuildResponse(page, text => text == "あいう" ? "你好" : "abc  ");
         string json = JsonSerializer.Serialize(response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
         var decoded = JsonSerializer.Deserialize(json, MangaTranslationJsonContext.Default.MangaTranslationResponse)!;
 
-        Assert.Equal((200, 300, "Vulkan0"), (decoded.Width, decoded.Height, decoded.TranslationBackend));
+        Assert.Equal((200, 300), (decoded.Width, decoded.Height));
         MangaTranslationRegion translated = decoded.Regions[0];
         Assert.Equal((1, "あいう", "你好", 12, 23, 30, 45),
             (translated.Id, translated.SourceText, translated.TranslatedText, translated.X, translated.Y, translated.Width, translated.Height));
@@ -82,8 +99,8 @@ public sealed class MangaTranslationWorkerTests
             Path.Combine(AppContext.BaseDirectory, "page.png"), resources);
         Assert.Equal(new[] { "test-model", "zh-CN" }, start.ArgumentList.TakeLast(2));
 
-        var page = new MangaOcrResult(8, 8, [], MangaOcrOrt.Provider);
-        var response = MangaTranslationWorker.BuildResponse(page, null, null, model);
+        var page = new MangaOcrResult(8, 8, []);
+        var response = MangaTranslationWorker.BuildResponse(page, null, model);
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
         var decoded = JsonSerializer.Deserialize(json, MangaTranslationJsonContext.Default.MangaTranslationResponse)!;
         Assert.Equal(model.Id, decoded.ModelId);
@@ -94,8 +111,8 @@ public sealed class MangaTranslationWorkerTests
     public void OversizedDialoguePreservesItsSourceAndKeepsNeighboringTranslations()
     {
         var page = new MangaOcrResult(80, 80,
-            [new(1, 1, 5, 5, "前"), new(8, 8, 5, 5, "長いセリフ"), new(16, 16, 5, 5, "後")], MangaOcrOrt.Provider);
-        var response = MangaTranslationWorker.BuildResponse(page, "Vulkan0",
+            [new(1, 1, 5, 5, "前"), new(8, 8, 5, 5, "長いセリフ"), new(16, 16, 5, 5, "後")]);
+        var response = MangaTranslationWorker.BuildResponse(page,
             text => text switch
             {
                 "前" => "First",
@@ -105,19 +122,22 @@ public sealed class MangaTranslationWorkerTests
         Assert.Equal(new[] { "First", "", "Last" }, response.Regions.Select(region => region.TranslatedText));
         Assert.Equal("長いセリフ", response.Regions[1].SourceText);
         Assert.Equal(MangaTranslationRegionReview.EmptyOrOverLimit, response.Regions[1].Review);
-        Assert.Throws<MangaTranslationException>(() => MangaTranslationWorker.BuildResponse(page, "Vulkan0",
+        Assert.Throws<MangaTranslationException>(() => MangaTranslationWorker.BuildResponse(page,
             _ => throw new MangaTranslationException("GPU failure")));
     }
 
-    [Fact]
-    public void PageWithOnlyLowConfidenceOcrRetainsCoordinatesAndOriginalReadingThroughIpc()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PageWithOnlyOcrReviewRetainsCoordinatesAndAnyPartialReadingThroughIpc(bool truncated)
     {
         var observation = new MangaOcrObservation(1, [new(5, 6), new(25, 6), new(25, 40), new(5, 40)],
-            0.90f, "サ", 0.21f, "ザ", "ザ", 0.33f, MangaOcrDirection.Vertical, MangaOcrRegionType.Unclassified, true)
+            0.90f, truncated ? "ザ" : "", MangaOcrDirection.Vertical,
+            truncated ? MangaOcrReview.Truncated : MangaOcrReview.NoText)
         {
             OriginalDetectionIds = [1, 2],
         };
-        var page = new MangaOcrResult(80, 80, [], MangaOcrOrt.Provider)
+        var page = new MangaOcrResult(80, 80, [])
         {
             RawDetections =
             [
@@ -126,13 +146,22 @@ public sealed class MangaTranslationWorkerTests
             ],
             Observations = [observation],
         };
-        var response = MangaTranslationWorker.BuildResponse(page, null, null);
+        var response = MangaTranslationWorker.BuildResponse(page, null) with
+        {
+            Execution =
+            [
+                new(MangaInferenceStage.Detection, MangaExecutionProvider.DirectMl, null, 12, null),
+                new(MangaInferenceStage.Recognition, MangaExecutionProvider.Vulkan, "测试 GPU", 50, null),
+            ],
+        };
         string json = JsonSerializer.Serialize(response, MangaTranslationJsonContext.Default.MangaTranslationResponse);
         var decoded = MangaTranslationService.ParseResponse(json, 80, 80);
 
         Assert.Empty(decoded.Regions);
-        Assert.Null(decoded.TranslationBackend);
         var decodedObservation = Assert.Single(decoded.OcrObservations);
+        Assert.Equal(response.Execution, decoded.Execution);
+        Assert.True(decodedObservation.RequiresReview);
+        Assert.Equal(observation.Text, decodedObservation.Text);
         Assert.Equal(observation.Polygon, decodedObservation.Polygon);
         Assert.Equal(new[] { 1, 2 }, decodedObservation.OriginalDetectionIds);
         Assert.Equal(observation with
@@ -142,6 +171,10 @@ public sealed class MangaTranslationWorkerTests
         }, decodedObservation);
         Assert.Equal(2, decoded.RawDetections.Length);
         Assert.Equal(page.RawDetections[1].Polygon, decoded.RawDetections[1].Polygon);
+        Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
+            json.Replace("\"schemaVersion\":3", "\"schemaVersion\":2", StringComparison.Ordinal), 80, 80));
+        Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
+            json.Replace("\"provider\":2", "\"provider\":0", StringComparison.Ordinal), 80, 80));
         Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
             json.Replace("[1,2]", "[1,3]", StringComparison.Ordinal), 80, 80));
         Assert.Throws<MangaTranslationException>(() => MangaTranslationService.ParseResponse(
@@ -153,8 +186,8 @@ public sealed class MangaTranslationWorkerTests
     {
         var page = new MangaOcrResult(100, 100,
             [new(1, 1, 5, 5, "賛成"), new(10, 10, 5, 5, "賛成"), new(20, 20, 5, 5, "反対"),
-                new(30, 30, 5, 5, "ここはどこ？")], MangaOcrOrt.Provider);
-        var result = MangaTranslationWorker.BuildResponse(page, "Vulkan0", line => line == "ここはどこ？" ? "わからない" : "同意");
+                new(30, 30, 5, 5, "ここはどこ？")]);
+        var result = MangaTranslationWorker.BuildResponse(page, line => line == "ここはどこ？" ? "わからない" : "同意");
         Assert.All(result.Regions.Take(3), region => Assert.Equal(MangaTranslationRegionReview.Duplicate, region.Review));
         Assert.Equal(MangaTranslationRegionReview.SourceLanguageResidue, result.Regions[3].Review);
         Assert.Equal("", result.Regions[3].TranslatedText);
@@ -165,7 +198,7 @@ public sealed class MangaTranslationWorkerTests
         Assert.Equal(MangaTranslationRegionReview.None, MangaTranslationWorker.ReviewOutput("…", "……"));
     }
 
-    private const string BlankResponse = """{"schemaVersion":1,"width":3,"height":4,"ocrProvider":"DmlExecutionProvider","translationBackend":null,"regions":[]}""";
+    private const string BlankResponse = """{"schemaVersion":3,"width":3,"height":4,"execution":[{"stage":0,"provider":1,"milliseconds":1}],"regions":[]}""";
 
     [Fact]
     public async Task ProtocolProcessesTwoPagesAndRejectsInvalidJson()
@@ -250,6 +283,51 @@ public sealed class MangaTranslationWorkerTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken));
         Assert.False(connection.IsUsable);
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(4));
+    }
+
+    [Fact]
+    public async Task ProtocolAcceptsSeveralStageFramesInTheSamePipeRead()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using var connection = ConnectWorker(
+            "[void][Console]::ReadLine(); " +
+            $"[Console]::Write('p 0 1' + [char]10 + 'p 1 2' + [char]10 + '0 {BlankResponse}' + [char]10); " +
+            "[void][Console]::ReadLine()");
+        Assert.Empty((await connection.TranslateAsync("page.png", 3, 4, token)).Regions);
+    }
+
+    [Fact]
+    public async Task ReportedDeviceLossAllowsRecoveryOnlyForTheMatchingGpuStage()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using var connection = ConnectWorker(
+            "[void][Console]::ReadLine(); [Console]::Write('p 1 2' + [char]10 + 'd 1' + [char]10); [void][Console]::ReadLine()");
+        var lost = await Assert.ThrowsAsync<MangaWorkerRecoveryException>(
+            () => connection.TranslateAsync("page.png", 3, 4, token));
+        Assert.Equal(new MangaStageRecovery(MangaInferenceStage.Recognition, MangaGpuFailure.DeviceLost), lost.RecoverOnCpu);
+        Assert.False(connection.IsUsable);
+
+        await using var mismatched = ConnectWorker(
+            "[void][Console]::ReadLine(); [Console]::Write('p 1 0' + [char]10 + 'd 1' + [char]10); [void][Console]::ReadLine()");
+        await Assert.ThrowsAsync<MangaTranslationException>(() => mismatched.TranslateAsync("page.png", 3, 4, token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NativeGpuExitOnlyDowngradesFromAnExplicitDeviceLossSignal(bool reportedLost)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string diagnostic = reportedLost
+            ? "[Console]::Error.WriteLine('ggml_vulkan: device lost on fixture'); " : "";
+        await using var connection = ConnectWorker(
+            "[void][Console]::ReadLine(); [Console]::WriteLine('p 3 2'); " + diagnostic +
+            "[Environment]::Exit(-1073741819)");
+        var failure = await Assert.ThrowsAsync<MangaWorkerRecoveryException>(
+            () => connection.TranslateAsync("page.png", 3, 4, token));
+        Assert.Equal(reportedLost ? new MangaStageRecovery(MangaInferenceStage.Translation, MangaGpuFailure.DeviceLost) : null,
+            failure.RecoverOnCpu);
+        Assert.False(connection.IsUsable);
     }
 
     private static MangaTranslationModelOption TestModel { get; } = new("test-model", "Test model", "test.gguf", 1);

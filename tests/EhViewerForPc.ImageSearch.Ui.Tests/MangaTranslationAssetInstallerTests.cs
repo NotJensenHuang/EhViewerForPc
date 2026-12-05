@@ -5,6 +5,27 @@ namespace EhViewerForPc.ImageSearch.Ui.Tests;
 
 public sealed class MangaTranslationAssetInstallerTests
 {
+    [Fact]
+    public void CpuFallbackAssetsPermitSetupWithoutGpuLibraries()
+    {
+        using var directory = new TestDirectory();
+        foreach (string runtime in new[] { "ort", "gguf" })
+        {
+            string root = Path.Combine(directory.Path, runtime);
+            Directory.CreateDirectory(root);
+            foreach (string name in new[] { "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll" })
+                File.WriteAllBytes(Path.Combine(root, name), []);
+        }
+
+        foreach (string path in new[] { "ort/onnxruntime.dll", "ort/onnxruntime_providers_shared.dll", "gguf/llama.dll",
+            "gguf/mtmd.dll", "gguf/ggml.dll", "gguf/ggml-base.dll", "gguf/ggml-cpu-x64.dll", "gguf/libomp.dll" })
+            File.WriteAllBytes(Path.Combine(directory.Path, path), []);
+
+        Assert.True(MangaTranslationBackendService.HasNativeLibraries(directory.Path));
+        File.Delete(Path.Combine(directory.Path, "gguf/ggml-cpu-x64.dll"));
+        Assert.False(MangaTranslationBackendService.HasNativeLibraries(directory.Path));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -20,12 +41,12 @@ public sealed class MangaTranslationAssetInstallerTests
         MangaTranslationException error = await Assert.ThrowsAsync<MangaTranslationException>(() =>
             installer.InstallAsync(directory.Path, token).WaitAsync(TimeSpan.FromSeconds(4), token));
 
-        Assert.Contains("det.onnx", error.Message);
+        Assert.Contains("manga-det-v6.onnx", error.Message);
         Assert.Contains("数据超时", error.Message);
         Assert.Contains(progress.Updates, update => update.Stage == MangaTranslationInstallStage.Connecting &&
-            update.FileName == "det.onnx" && update.SourceHost == "www.modelscope.cn" && update.Fraction == -1);
+            update.FileName == "manga-det-v6.onnx" && update.SourceHost == "hf-mirror.com" && update.Fraction == -1);
         Assert.Equal(receivedOneByte, progress.Updates.Any(update => update.Stage == MangaTranslationInstallStage.Downloading &&
-            update.FileName == "det.onnx" && update.BytesReceived == 1 && update.TotalBytes > 1 && update.Fraction > 0));
+            update.FileName == "manga-det-v6.onnx" && update.BytesReceived == 1 && update.TotalBytes == 1_816_958 && update.Fraction > 0));
         Assert.Empty(Directory.GetFiles(directory.Path));
     }
 
@@ -47,6 +68,31 @@ public sealed class MangaTranslationAssetInstallerTests
 
         Assert.DoesNotContain(progress.Updates, update => update.Stage == MangaTranslationInstallStage.Retrying);
         Assert.Empty(Directory.GetFiles(directory.Path));
+    }
+
+    [Fact]
+    public async Task UpgradeIgnoresOldOcrAndPreservesConflictingNewAsset()
+    {
+        using var directory = new TestDirectory();
+        string oldDetector = System.IO.Path.Combine(directory.Path, "det.onnx");
+        string oldRecognizer = System.IO.Path.Combine(directory.Path, "rec.onnx");
+        string newDetector = System.IO.Path.Combine(directory.Path, "manga-det-v6.onnx");
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(oldDetector, "原检测权重", token);
+        await File.WriteAllTextAsync(oldRecognizer, "原识别权重", token);
+        await File.WriteAllTextAsync(newDetector, "手动文件", token);
+        var progress = new DownloadProgress();
+        using var installer = new MangaTranslationAssetInstaller(null, progress);
+
+        Assert.Null(MangaTranslationAssetInstaller.GetModelSignature(directory.Path));
+        MangaTranslationException error = await Assert.ThrowsAsync<MangaTranslationException>(() =>
+            installer.InstallAsync(directory.Path, token));
+
+        Assert.Contains("manga-det-v6.onnx", error.Message);
+        Assert.DoesNotContain(progress.Updates, update => update.Stage == MangaTranslationInstallStage.Connecting);
+        Assert.Equal("原检测权重", await File.ReadAllTextAsync(oldDetector, token));
+        Assert.Equal("原识别权重", await File.ReadAllTextAsync(oldRecognizer, token));
+        Assert.Equal("手动文件", await File.ReadAllTextAsync(newDetector, token));
     }
 
     private sealed class TestDirectory : IDisposable

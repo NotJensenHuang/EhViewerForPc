@@ -80,7 +80,7 @@ finally { $archive.Dispose() }
 
 $archive = [IO.Compression.ZipFile]::OpenRead([IO.Path]::GetFullPath($LlamaArchive))
 try {
-    foreach ($name in @('llama.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-vulkan.dll', 'ggml-cpu-x64.dll', 'libomp.dll', 'LICENSE-LLVM-OpenMP')) {
+    foreach ($name in @('llama.dll', 'mtmd.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-vulkan.dll', 'ggml-cpu-x64.dll', 'ggml-cpu-haswell.dll', 'libomp.dll', 'LICENSE-LLVM-OpenMP')) {
         $prepared.Add((Export-Entry $archive $name $gguf $name))
     }
 }

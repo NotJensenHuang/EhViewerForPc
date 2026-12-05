@@ -7,7 +7,7 @@
   <ItemGroup>
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)backend-assets.tsv" LogicalName="MangaTranslation.Assets" />
     <_MangaNativeFile Include="ort\onnxruntime.dll;ort\DirectML.dll;ort\onnxruntime_providers_shared.dll;ort\onnxruntime-LICENSE;ort\onnxruntime-ThirdPartyNotices.txt;ort\DirectML-NOTICE.txt" />
-    <_MangaNativeFile Include="gguf\llama.dll;gguf\ggml.dll;gguf\ggml-base.dll;gguf\ggml-vulkan.dll;gguf\ggml-cpu-x64.dll;gguf\libomp.dll;gguf\llama-LICENSE.txt;gguf\LICENSE-LLVM-OpenMP" />
+    <_MangaNativeFile Include="gguf\llama.dll;gguf\mtmd.dll;gguf\ggml.dll;gguf\ggml-base.dll;gguf\ggml-vulkan.dll;gguf\ggml-cpu-x64.dll;gguf\ggml-cpu-haswell.dll;gguf\libomp.dll;gguf\llama-LICENSE.txt;gguf\LICENSE-LLVM-OpenMP" />
     <_MangaNativeFile Include="ort\msvcp140.dll;ort\msvcp140_1.dll;ort\vcruntime140.dll;ort\vcruntime140_1.dll" />
     <_MangaNativeFile Include="gguf\msvcp140.dll;gguf\msvcp140_1.dll;gguf\vcruntime140.dll;gguf\vcruntime140_1.dll" />
     <_MangaNativeFile Include="VC-REDIST-NOTICE.txt;sha256.txt" />

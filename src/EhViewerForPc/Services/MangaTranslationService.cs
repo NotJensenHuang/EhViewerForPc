@@ -43,7 +43,8 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
     MangaTranslationBackendService backend, Func<MangaTranslationPreferences> getPreferences) : IDisposable
 {
     private const int CachedPages = 8;
-    private static readonly TimeSpan WorkerIdleTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CpuIdleTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan GpuIdleTimeout = TimeSpan.FromSeconds(60);
     internal const int MaxResponseBytes = 512 * 1024;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
@@ -52,13 +53,15 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
     private readonly LinkedList<CachedPage> _cachedPages = new();
     private Timer? _idleTimer;
     private long _lastWorkerUse;
+    private TimeSpan _workerIdleTimeout = CpuIdleTimeout;
     private MangaTranslationConnection? _worker;
+    private Guid _workerReader;
 
     private sealed record CachedPage(ReaderTranslationImage Image, MangaTranslationBackendPaths Resources,
         MangaTranslationResponse Result);
 
     public Task<MangaTranslationResponse> TranslateAsync(ReaderTranslationImage image, CancellationToken token,
-        MangaTranslationPageContext context = default)
+        MangaTranslationPageContext context = default, bool retryGpu = false)
     {
         lock (_gate)
         {
@@ -81,7 +84,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
                     timeout.CancelAfter(TimeSpan.FromMinutes(5));
                     try
                     {
-                        return await TranslateCoreAsync(image, preferences, context, timeout.Token).ConfigureAwait(false);
+                        return await TranslateCoreAsync(image, preferences, context, retryGpu, timeout.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested && !_lifetime.IsCancellationRequested)
                     {
@@ -95,10 +98,10 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
                         completed.SetResult();
                         if (!_disposed && ReferenceEquals(_lastJob, completed.Task) && _worker is not null)
                         {
-                            _lastWorkerUse = Stopwatch.GetTimestamp();
                             _idleTimer ??= new Timer(static state => ((MangaTranslationService)state!).ReleaseIdleWorker(),
                                 this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-                            _idleTimer.Change(WorkerIdleTimeout, Timeout.InfiniteTimeSpan);
+                            TimeSpan remaining = _workerIdleTimeout - Stopwatch.GetElapsedTime(_lastWorkerUse);
+                            _idleTimer.Change(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
                         }
                     }
                 }
@@ -107,12 +110,12 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
     }
 
     private async Task<MangaTranslationResponse> TranslateCoreAsync(ReaderTranslationImage image, MangaTranslationPreferences preferences,
-        MangaTranslationPageContext context, CancellationToken token)
+        MangaTranslationPageContext context, bool retryGpu, CancellationToken token)
     {
         MangaTranslationBackendPaths resources;
         try
         {
-            if (!MangaTranslationBackendService.HasNativeLibraries(preferences.Model))
+            if (!MangaTranslationBackendService.HasNativeLibraries())
                 throw new MangaTranslationException(MangaTranslationBackendService.MissingNativeLibrariesMessage, requiresSetup: true);
             resources = backend.Resolve(preferences.ModelDirectory, preferences.Model) ??
                 throw new MangaTranslationException("本地翻译模型尚未就绪，请在漫画翻译设置中下载或校验。", requiresSetup: true);
@@ -123,11 +126,16 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             throw;
         }
 
-        if (_worker is { } existing && !existing.Matches(resources))
-            await StopWorkerAsync().ConfigureAwait(false);
+        MangaRestoredPageContext? restored = null;
+        if (_worker is { } existing)
+        {
+            bool matches = existing.Matches(resources) && _workerReader == context.Reader;
+            if (matches && retryGpu) restored = existing.CapturePriorPage(context);
+            if (!matches || retryGpu) await StopWorkerAsync().ConfigureAwait(false);
+        }
 
-        // CPU 单气泡结果不依赖阅读会话上下文，可按源图和模型版本复用。
-        bool cacheable = resources.Model.UsesCpu || context.Reader == Guid.Empty;
+        // JManga 单气泡结果不依赖会话语境，可按源图和模型版本复用。
+        bool cacheable = resources.Model.IsJmanga || context.Reader == Guid.Empty;
         string inputRoot = Path.GetFullPath(Path.Combine(paths.MangaTranslationDirectory, "input"));
         if (!IsLocalInputDirectory(inputRoot))
         {
@@ -139,7 +147,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         bool createdJobDirectory = false;
         try
         {
-            for (LinkedListNode<CachedPage>? item = cacheable ? _cachedPages.First : null; item is not null; item = item.Next)
+            for (LinkedListNode<CachedPage>? item = cacheable && !retryGpu ? _cachedPages.First : null; item is not null; item = item.Next)
             {
                 CachedPage cached = item.Value;
                 if (cached.Image != image || cached.Resources != resources) continue;
@@ -147,7 +155,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
                 token.ThrowIfCancellationRequested();
                 _cachedPages.Remove(item);
                 _cachedPages.AddFirst(item);
-                return cached.Result;
+                return cached.Result with { FromCache = true };
             }
 
             Directory.CreateDirectory(jobDirectory);
@@ -163,25 +171,11 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
                 height = decoded.DecodedHeight;
             }
 
-            token.ThrowIfCancellationRequested();
-            _worker ??= new MangaTranslationConnection(
-                MangaTranslationWorker.CreateStartInfo(snapshot, resources, persistent: true), resources);
-            MangaTranslationResponse result;
-            try
-            {
-                result = await _worker.TranslateAsync(snapshot, width, height, token, context).ConfigureAwait(false);
-                if (result.ModelId != resources.Model.Id || result.TargetLanguage != MangaTranslationWorker.TargetLanguage ||
-                    result.OcrProvider != (resources.Model.UsesCpu ? MangaOcrOrt.CpuProvider : MangaOcrOrt.Provider))
-                    throw InvalidResponse();
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested && _worker.IsUsable) { throw; }
-            catch
-            {
-                await StopWorkerAsync().ConfigureAwait(false);
-                throw;
-            }
+            MangaTranslationResponse result = await RunWorkerAsync(snapshot, width, height, resources, context, restored, token)
+                .ConfigureAwait(false);
 
             if (cacheable && result.Regions.Length > 0 &&
+                Array.TrueForAll(result.Execution, static stage => stage.Fallback is null) &&
                 Array.TrueForAll(result.Regions, static region => region.Review == MangaTranslationRegionReview.None) &&
                 !Array.Exists(result.OcrObservations, static observation => observation.RequiresReview))
             {
@@ -216,6 +210,52 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         }
     }
 
+    private async Task<MangaTranslationResponse> RunWorkerAsync(string snapshot, int width, int height,
+        MangaTranslationBackendPaths resources, MangaTranslationPageContext context, MangaRestoredPageContext? restored, CancellationToken token)
+    {
+        var retries = new MangaWorkerRecoveryBudget();
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            if (_worker is null)
+            {
+                _worker = new MangaTranslationConnection(MangaTranslationWorker.CreateStartInfo(snapshot, resources,
+                    persistent: true, recoverOnCpu: retries.CpuStages), resources);
+                _workerReader = context.Reader;
+                _workerIdleTimeout = CpuIdleTimeout;
+            }
+            try
+            {
+                MangaTranslationResponse result = await _worker.TranslateAsync(snapshot, width, height, token, context, restored)
+                    .ConfigureAwait(false);
+                if (result.ModelId != resources.Model.Id || result.TargetLanguage != MangaTranslationWorker.TargetLanguage)
+                    throw InvalidResponse();
+
+                _workerIdleTimeout = Array.Exists(result.Execution, static stage => stage.Provider != MangaExecutionProvider.Cpu)
+                    ? GpuIdleTimeout : CpuIdleTimeout;
+                _lastWorkerUse = Stopwatch.GetTimestamp();
+                return result;
+            }
+            catch (MangaWorkerRecoveryException ex)
+            {
+                restored ??= _worker.CapturePriorPage(context);
+                await StopWorkerAsync().ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (!retries.TrySchedule(ex.RecoverOnCpu)) throw new MangaTranslationException(ex.Message);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested && _worker.IsUsable)
+            {
+                _lastWorkerUse = Stopwatch.GetTimestamp();
+                throw;
+            }
+            catch
+            {
+                await StopWorkerAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+    }
+
     internal static bool IsLocalInputDirectory(string path) => MangaTranslationBackendService.IsLocalDirectory(path);
 
     private DecodedImage DecodeSnapshot(ReaderTranslationImage image, CancellationToken token)
@@ -241,20 +281,17 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         MangaTranslationResponse? result;
         try { result = JsonSerializer.Deserialize(json, MangaTranslationJsonContext.Default.MangaTranslationResponse); }
         catch (JsonException) { throw InvalidResponse(); }
-        if (result is not { SchemaVersion: 1, OcrProvider: MangaOcrOrt.Provider or MangaOcrOrt.CpuProvider, Regions: not null } ||
+        if (result is not { SchemaVersion: MangaTranslationResponse.CurrentSchemaVersion, Regions: not null } ||
             result.Width != width || result.Height != height || result.Regions.Length > 120 ||
             !HasValidContextSources(result.ContextSources))
             throw InvalidResponse();
 
-        bool backendMatches = result.OcrProvider == MangaOcrOrt.CpuProvider
-            ? result.TranslationBackend == JMangaTranslator.Provider
-            : result.TranslationBackend?.StartsWith("Vulkan", StringComparison.Ordinal) == true;
-        bool valid = result.Regions.Length == 0 ? result.TranslationBackend is null : backendMatches &&
-            Array.TrueForAll(result.Regions, region => region?.SourceText is not null && region.TranslatedText is not null &&
-                region.HasValidBounds(width, height) && region.HasValidBubbleInterior(width, height) &&
-                HasValidContextSources(region.ContextSources) && Enum.IsDefined(region.Review) &&
-                region.RejectedOutput is null or { Length: <= 512 });
-        if (!valid || result.OcrObservations is not { Length: <= 120 } || result.RawDetections is not { Length: <= 120 })
+        bool valid = Array.TrueForAll(result.Regions, region => region?.SourceText is not null && region.TranslatedText is not null &&
+            region.HasValidBounds(width, height) && region.HasValidBubbleInterior(width, height) &&
+            HasValidContextSources(region.ContextSources) && Enum.IsDefined(region.Review) &&
+            region.RejectedOutput is null or { Length: <= 512 });
+        if (!valid || result.OcrObservations is not { Length: <= 120 } || result.RawDetections is not { Length: <= 120 } ||
+            !HasValidExecution(result))
             throw InvalidResponse();
         for (int i = 0; i < result.RawDetections.Length; i++)
         {
@@ -275,10 +312,8 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
                 observation.OriginalDetectionIds is null ||
                 observation.OriginalDetectionIds.Length > result.RawDetections.Length ||
                 (result.RawDetections.Length > 0 && observation.OriginalDetectionIds.Length == 0) ||
-                observation.OriginalText is null || observation.FinalText is null ||
-                !(observation.DetectionConfidence is >= 0 and <= 1 &&
-                  observation.OriginalConfidence is >= 0 and <= 1 &&
-                  observation.RecognitionConfidence is >= 0 and <= 1))
+                !(observation.DetectionConfidence is >= 0 and <= 1) ||
+                !Enum.IsDefined(observation.Direction) || !HasValidObservationReview(observation))
                 throw InvalidResponse();
             foreach (int id in observation.OriginalDetectionIds)
                 if (id < 1 || id > result.RawDetections.Length) throw InvalidResponse();
@@ -300,6 +335,56 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         }
         return result;
     }
+
+    private static bool HasValidExecution(MangaTranslationResponse response)
+    {
+        if (response.Execution is not { Length: > 0 and <= 4 }) return false;
+        int seen = 0;
+        bool isJmanga = response.ModelId == MangaTranslationModelOption.JMangaId;
+        foreach (MangaStageExecution execution in response.Execution)
+        {
+            if (execution is null || !Enum.IsDefined(execution.Stage) || !double.IsFinite(execution.Milliseconds) ||
+                execution.Milliseconds < 0 || execution.GpuName is { Length: > 160 } ||
+                (execution.GpuName is { } name && (string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl))))
+                return false;
+
+            int mask = 1 << (int)execution.Stage;
+            if ((seen & mask) != 0) return false;
+            seen |= mask;
+
+            MangaExecutionProvider preferred = MangaDevicePolicy.PreferredProvider(execution.Stage, isJmanga);
+            if (execution.Provider == preferred)
+            {
+                if (execution.Fallback is not null) return false;
+            }
+            else
+            {
+                if (execution.Fallback is not { } failure || !Enum.IsDefined(failure)) return false;
+                if (execution.Provider == MangaExecutionProvider.Cpu)
+                {
+                    if (execution.GpuName is not null) return false;
+                }
+                else if (execution.Provider != MangaExecutionProvider.Mixed ||
+                    execution.Stage is MangaInferenceStage.Detection or MangaInferenceStage.Bubble)
+                    return false;
+            }
+        }
+
+        bool HasStage(MangaInferenceStage stage) => (seen & (1 << (int)stage)) != 0;
+        return HasStage(MangaInferenceStage.Detection) &&
+            (HasStage(MangaInferenceStage.Recognition) == (response.OcrObservations.Length != 0)) &&
+            (!HasStage(MangaInferenceStage.Bubble) || response.OcrObservations.Length > 1) &&
+            (HasStage(MangaInferenceStage.Translation) ? response.Regions.Length != 0 :
+                Array.TrueForAll(response.Regions, static region => region.TranslatedText.Length == 0));
+    }
+
+    private static bool HasValidObservationReview(MangaOcrObservation observation) => observation.Review switch
+    {
+        MangaOcrReview.None => !string.IsNullOrWhiteSpace(observation.Text),
+        MangaOcrReview.NoText => observation.Text is { Length: 0 },
+        MangaOcrReview.Truncated => observation.Text is not null,
+        _ => false,
+    };
 
     private static bool HasValidContextSources(MangaTranslationContextSources sources) =>
         (sources & ~(MangaTranslationContextSources.NearbyDialogue | MangaTranslationContextSources.PreviousPage |
@@ -331,7 +416,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         lock (_gate)
         {
             if (_disposed || !_lastJob.IsCompleted) return;
-            TimeSpan remaining = WorkerIdleTimeout - Stopwatch.GetElapsedTime(_lastWorkerUse);
+            TimeSpan remaining = _workerIdleTimeout - Stopwatch.GetElapsedTime(_lastWorkerUse);
             if (remaining > TimeSpan.Zero)
             {
                 _idleTimer?.Change(remaining, Timeout.InfiniteTimeSpan);
@@ -357,6 +442,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
     {
         MangaTranslationConnection? worker = _worker;
         _worker = null;
+        _workerReader = default;
         if (worker is null) return;
         try { await worker.DisposeAsync().ConfigureAwait(false); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -437,9 +523,15 @@ internal enum MangaTranslationContextSources
     Scene = 4,
 }
 
-internal sealed record MangaTranslationResponse(int SchemaVersion, int Width, int Height, string OcrProvider,
-    string? TranslationBackend, MangaTranslationRegion[] Regions)
+internal sealed record MangaTranslationResponse(int SchemaVersion, int Width, int Height, MangaTranslationRegion[] Regions)
 {
+    internal const int CurrentSchemaVersion = 3;
+
+    public MangaStageExecution[] Execution { get; init; } = [];
+
+    [JsonIgnore]
+    public bool FromCache { get; init; }
+
     public MangaOcrDetection[] RawDetections { get; init; } = [];
     public MangaOcrObservation[] OcrObservations { get; init; } = [];
     public string ModelId { get; init; } = "";

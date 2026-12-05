@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -10,8 +11,11 @@ internal sealed unsafe partial class LlamaNative
 {
     private const uint SearchDllLoadDirectory = 0x00000100;
     private const uint SearchSystem32 = 0x00000800;
+    private const uint PfAvx2InstructionsAvailable = 40;
+    private const ulong XStateSseAndAvx = (1UL << 1) | (1UL << 2);
     private const string GpuUnavailable = "没有可用的 Vulkan GPU。请检查显卡和 Vulkan 驱动后重试。";
     private const string CpuBackend = "ggml-cpu-x64.dll";
+    private const string Avx2CpuBackend = "ggml-cpu-haswell.dll";
     private const string VulkanBackend = "ggml-vulkan.dll";
     private static readonly object InitializationGate = new();
     private static Lazy<LlamaNative>? _instance;
@@ -20,6 +24,8 @@ internal sealed unsafe partial class LlamaNative
     private readonly nint _llama;
     private readonly nint _ggml;
     private readonly nint _ggmlBase;
+    private readonly Lazy<(nint Device, string Name, string Description)> _vulkan;
+    private readonly Lazy<MultimodalApi> _multimodal;
 
     internal static LlamaNative Get(string runtimeDirectory)
     {
@@ -49,17 +55,11 @@ internal sealed unsafe partial class LlamaNative
             _ggml = LoadApprovedModule(directory, "ggml.dll", "D118CC2158498F778671F5878B6233EDC2F7ED16A9827AD820264841E30331E9");
             _llama = LoadApprovedModule(directory, "llama.dll", "AE7CBC2D161B47A29D15C5B9CA2B0C157629173ED7CED00F4B301E2B5003491D");
 
-            var loadBackend = (delegate* unmanaged[Cdecl]<byte*, nint>)Export(_ggml, "ggml_backend_load");
-            LoadApprovedModule(directory, CpuBackend, "A7551A9DCE5E64D1BC5EE37E452169E30D16A06EE27572024453C28AB4C1181D");
-            if (LoadBackend(loadBackend, directory, CpuBackend) == 0)
-                throw new MangaTranslationException("无法加载本地翻译的基础计算组件。", requiresSetup: true);
+            LoadBackendModule = (delegate* unmanaged[Cdecl]<byte*, nint>)Export(_ggml, "ggml_backend_load");
+            LoadCpu(directory);
 
-            LoadApprovedModule(directory, VulkanBackend, "F1B8E7177C1552A5B616A51B98463CABB8BFD1E18AFB4E4E9F7200F8D1CCA5CA", gpu: true);
-            nint vulkan = LoadBackend(loadBackend, directory, VulkanBackend);
-            if (vulkan == 0) throw new MangaTranslationException(GpuUnavailable);
-            Device = SelectVulkanDevice(vulkan);
-            DeviceName = Marshal.PtrToStringUTF8(((delegate* unmanaged[Cdecl]<nint, nint>)
-                Export(_ggmlBase, "ggml_backend_dev_name"))(Device)) ?? "Vulkan";
+            _vulkan = new(() => LoadVulkan(directory));
+            _multimodal = new Lazy<MultimodalApi>(() => LoadMultimodal(directory));
             ((delegate* unmanaged[Cdecl]<void>)Export(_llama, "llama_backend_init"))();
 
             DefaultModelParameters = (delegate* unmanaged[Cdecl]<ModelParameters>)Export(_llama, "llama_model_default_params");
@@ -100,20 +100,73 @@ internal sealed unsafe partial class LlamaNative
         }
     }
 
+    private void LoadCpu(string directory)
+    {
+        if (SupportsAvx2CpuBackend() && File.Exists(Path.Combine(directory, Avx2CpuBackend)))
+        {
+            LoadApprovedModule(directory, Avx2CpuBackend, "045171C0E33A15E22EA489C2D9B4C027B1EE3BB2C8AC72EC550CC234B183A9F0");
+            if (LoadBackend(LoadBackendModule, directory, Avx2CpuBackend) != 0) return;
+        }
+
+        LoadApprovedModule(directory, CpuBackend, "A7551A9DCE5E64D1BC5EE37E452169E30D16A06EE27572024453C28AB4C1181D");
+        if (LoadBackend(LoadBackendModule, directory, CpuBackend) == 0)
+            throw new MangaTranslationException("无法加载本地翻译的基础计算组件。", requiresSetup: true);
+    }
+
+    private static bool SupportsAvx2CpuBackend()
+    {
+        // NativeAOT 的高级托管指令集静态选定。加载优化 DLL 前直接查 CPU 与 Windows 保存的扩展寄存器。
+        const int leaf1Requirements = (1 << 12) | (1 << 20) | (1 << 27) | (1 << 28) | (1 << 29);
+        const int leaf7Requirements = (1 << 5) | (1 << 8);
+        return X86Base.IsSupported && IsProcessorFeaturePresent(PfAvx2InstructionsAvailable) != 0 &&
+            (GetEnabledXStateFeatures() & XStateSseAndAvx) == XStateSseAndAvx &&
+            X86Base.CpuId(0, 0).Eax >= 7 &&
+            (X86Base.CpuId(1, 0).Ecx & leaf1Requirements) == leaf1Requirements && // FMA、SSE4.2、OSXSAVE、AVX、F16C
+            (X86Base.CpuId(7, 0).Ebx & leaf7Requirements) == leaf7Requirements; // AVX2、BMI2
+    }
+
+    private (nint, string, string) LoadVulkan(string directory)
+    {
+        lock (ModelLoadGate)
+        {
+            if (!File.Exists(Path.Combine(directory, VulkanBackend)))
+                throw new MangaGpuException(MangaGpuFailure.Unavailable, GpuUnavailable);
+            LoadApprovedModule(directory, VulkanBackend, "F1B8E7177C1552A5B616A51B98463CABB8BFD1E18AFB4E4E9F7200F8D1CCA5CA", gpu: true);
+            nint registration = LoadBackend(LoadBackendModule, directory, VulkanBackend);
+            if (registration == 0) throw new MangaGpuException(MangaGpuFailure.Unavailable, GpuUnavailable);
+            nint device = SelectVulkanDevice(registration);
+            string name = Marshal.PtrToStringUTF8(((delegate* unmanaged[Cdecl]<nint, nint>)
+                Export(_ggmlBase, "ggml_backend_dev_name"))(device)) ?? "Vulkan";
+            string description = Marshal.PtrToStringUTF8(((delegate* unmanaged[Cdecl]<nint, nint>)
+                Export(_ggmlBase, "ggml_backend_dev_description"))(device)) ?? name;
+            return (device, name, description);
+        }
+    }
+
     private nint SelectVulkanDevice(nint registration)
     {
         var getCount = (delegate* unmanaged[Cdecl]<nint, nuint>)Export(_ggmlBase, "ggml_backend_reg_dev_count");
         var getDevice = (delegate* unmanaged[Cdecl]<nint, nuint, nint>)Export(_ggmlBase, "ggml_backend_reg_dev_get");
         var getType = (delegate* unmanaged[Cdecl]<nint, int>)Export(_ggmlBase, "ggml_backend_dev_type");
-        nint integratedGpu = 0;
+        var getMemory = (delegate* unmanaged[Cdecl]<nint, nuint*, nuint*, void>)Export(_ggmlBase, "ggml_backend_dev_memory");
+        nint bestDevice = 0;
+        bool bestIsDiscrete = false;
+        nuint bestAvailable = 0;
         for (nuint i = 0, count = getCount(registration); i < count; i++)
         {
             nint device = getDevice(registration, i);
             int type = getType(device);
-            if (type == 1) return device; // GGML_BACKEND_DEVICE_TYPE_GPU
-            if (type == 2 && integratedGpu == 0) integratedGpu = device; // GGML_BACKEND_DEVICE_TYPE_IGPU
+            if (type is not (1 or 2)) continue; // GGML_BACKEND_DEVICE_TYPE_GPU / IGPU
+            bool discrete = type == 1;
+            nuint available, total;
+            getMemory(device, &available, &total);
+            if (bestDevice != 0 && (bestIsDiscrete && !discrete || bestIsDiscrete == discrete && available <= bestAvailable))
+                continue;
+            bestDevice = device;
+            bestIsDiscrete = discrete;
+            bestAvailable = available;
         }
-        return integratedGpu != 0 ? integratedGpu : throw new MangaTranslationException(GpuUnavailable);
+        return bestDevice != 0 ? bestDevice : throw new MangaGpuException(MangaGpuFailure.Unavailable, GpuUnavailable);
     }
 
     private static nint LoadBackend(delegate* unmanaged[Cdecl]<byte*, nint> load, string directory, string name)
@@ -154,8 +207,10 @@ internal sealed unsafe partial class LlamaNative
             throw new MangaTranslationException("无法读取本地翻译原生组件，请重新获取应用。", requiresSetup: true);
         }
         if (module == 0)
-            throw new MangaTranslationException(gpu ? GpuUnavailable : "无法加载本地翻译原生组件，请重新获取应用。",
-                requiresSetup: !gpu);
+        {
+            if (gpu) throw new MangaGpuException(MangaGpuFailure.Unavailable, GpuUnavailable);
+            throw new MangaTranslationException("无法加载本地翻译原生组件，请重新获取应用。", requiresSetup: true);
+        }
         return module;
     }
 
@@ -173,9 +228,20 @@ internal sealed unsafe partial class LlamaNative
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial uint GetModuleFileName(nint module, char* buffer, uint length);
 
-    internal nint Device { get; }
-    internal string DeviceName { get; }
+    [LibraryImport("kernel32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int IsProcessorFeaturePresent(uint feature);
+
+    [LibraryImport("kernel32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial ulong GetEnabledXStateFeatures();
+
+    internal nint Device => _vulkan.Value.Device;
+    internal string DeviceName => _vulkan.Value.Name;
+    internal string DeviceDescription => _vulkan.Value.Description;
+    internal MultimodalApi Multimodal => _multimodal.Value;
     internal object ModelLoadGate { get; } = new();
+    private readonly delegate* unmanaged[Cdecl]<byte*, nint> LoadBackendModule;
     internal readonly delegate* unmanaged[Cdecl]<ModelParameters> DefaultModelParameters;
     internal readonly delegate* unmanaged[Cdecl]<ContextParameters> DefaultContextParameters;
     internal readonly delegate* unmanaged[Cdecl]<byte*, ModelParameters, nint> ModelLoad;

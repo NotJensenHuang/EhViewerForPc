@@ -8,6 +8,7 @@ internal sealed unsafe class JMangaTranslator : IDisposable
     internal const string Provider = "OnnxRuntimeCpu";
     private const int Heads = 12, HeadSize = 64, Hidden = Heads * HeadSize;
     private const int MaxSourceTokens = 128, CrossSize = MaxSourceTokens + 2, CacheSize = 128;
+    private const int SourcePaddingToken = 3;
     private const int Vocabulary = 22935;
     private const int CrossStride = Hidden * CrossSize, SelfStride = Hidden * CacheSize;
     private const float Masked = -10000;
@@ -24,6 +25,7 @@ internal sealed unsafe class JMangaTranslator : IDisposable
     private readonly JMangaTokenizer _tokenizer;
     private readonly float[] _embedding;
     private readonly float[] _positions;
+    private readonly long[]? _paddedSource;
     // 工作进程串行处理，同一后端复用较大的 KV 缓冲区。
     private readonly float[] _cross = new float[4 * CrossStride];
     private readonly float[] _cache = new float[4 * SelfStride];
@@ -31,8 +33,18 @@ internal sealed unsafe class JMangaTranslator : IDisposable
     private readonly float[] _state = new float[Hidden];
     private bool _disposed;
 
+    internal string? ExecutionProvider
+    {
+        get
+        {
+            if (_paddedSource is null) return Provider;
+            return _encoder.IsGpuVerified && _decoder.IsGpuVerified ? MangaOcrOrt.Provider : null;
+        }
+    }
+    internal string? GpuName => ExecutionProvider == MangaOcrOrt.Provider ? _runtime.GpuName : null;
+
     private JMangaTranslator(MangaOcrOrt runtime, MangaOcrOrt.MultiTensorSession encoder,
-        MangaOcrOrt.MultiTensorSession decoder, JMangaTokenizer tokenizer, float[] embedding, float[] positions)
+        MangaOcrOrt.MultiTensorSession decoder, JMangaTokenizer tokenizer, float[] embedding, float[] positions, bool useGpu)
     {
         _runtime = runtime;
         _encoder = encoder;
@@ -40,9 +52,11 @@ internal sealed unsafe class JMangaTranslator : IDisposable
         _tokenizer = tokenizer;
         _embedding = embedding;
         _positions = positions;
+        _paddedSource = useGpu ? new long[MaxSourceTokens] : null;
     }
 
-    internal static JMangaTranslator Load(string runtimeDirectory, string modelDirectory, CancellationToken cancellationToken)
+    internal static JMangaTranslator Load(string runtimeDirectory, string modelDirectory, bool useGpu,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string encoderPath = RequiredFile(modelDirectory, "onnx", "encoder_fp32.onnx");
@@ -63,14 +77,15 @@ internal sealed unsafe class JMangaTranslator : IDisposable
         MangaOcrOrt.MultiTensorSession? decoder = null;
         try
         {
-            runtime = new MangaOcrOrt(runtimeDirectory, useDirectMl: false);
-            encoder = new MangaOcrOrt.MultiTensorSession(runtime, encoderPath, ["ids"], CrossNames);
+            runtime = new MangaOcrOrt(runtimeDirectory, useDirectMl: useGpu);
+            encoder = new MangaOcrOrt.MultiTensorSession(runtime, encoderPath, ["ids"], CrossNames,
+                fixedSourceLength: useGpu ? MaxSourceTokens : 0);
             cancellationToken.ThrowIfCancellationRequested();
             decoder = new MangaOcrOrt.MultiTensorSession(runtime, decoderPath,
                 ["x", "kc0", "vc0", "kc1", "vc1", "smask", .. CrossNames, "cmask"],
                 ["logits", "k0", "v0", "k1", "v1"]);
             cancellationToken.ThrowIfCancellationRequested();
-            return new JMangaTranslator(runtime, encoder, decoder, tokenizer, embedding, positions);
+            return new JMangaTranslator(runtime, encoder, decoder, tokenizer, embedding, positions, useGpu);
         }
         catch
         {
@@ -86,18 +101,27 @@ internal sealed unsafe class JMangaTranslator : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         long[] ids = _tokenizer.Encode(text, MaxSourceTokens);
+        long[] modelIds = ids;
+        if (_paddedSource is not null)
+        {
+            // 编码图会屏蔽 pad ID 3。解码器只跟随实际文本长度与两个前置空位。
+            ids.CopyTo(_paddedSource, 0);
+            _paddedSource.AsSpan(ids.Length).Fill(SourcePaddingToken);
+            modelIds = _paddedSource;
+        }
         int sourceSize = ids.Length + 2;
+        int modelSourceSize = modelIds.Length + 2;
         cancellationToken.ThrowIfCancellationRequested();
         Array.Clear(_cross);
-        fixed (long* source = ids)
+        fixed (long* source = modelIds)
         {
-            _encoder.Run([MangaOcrOrt.TensorInput.Int64(source, ids.Length, [1, ids.Length])], (index, values) =>
+            _encoder.Run([MangaOcrOrt.TensorInput.Int64(source, modelIds.Length, [1, modelIds.Length])], (index, values) =>
             {
-                if (values.Length != Hidden * sourceSize) throw new InvalidDataException("JManga 编码张量尺寸不符。");
+                if (values.Length != Hidden * modelSourceSize) throw new InvalidDataException("JManga 编码张量尺寸不符。");
                 for (int head = 0; head < Heads; head++)
-                    values.Slice(head * sourceSize * HeadSize, sourceSize * HeadSize)
+                    values.Slice(head * modelSourceSize * HeadSize, sourceSize * HeadSize)
                         .CopyTo(_cross.AsSpan(index * CrossStride + head * CrossSize * HeadSize));
-            });
+            }, cancellationToken);
         }
 
         Array.Clear(_cache);
@@ -139,7 +163,7 @@ internal sealed unsafe class JMangaTranslator : IDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 int offset = token * Hidden;
                 for (int i = 0; i < Hidden; i++) _state[i] = _embedding[offset + i] + _positions[step * Hidden + i];
-                _decoder.Run(inputs, read);
+                _decoder.Run(inputs, read, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (token is 2 or 3) return _tokenizer.Decode(output[..step]);
                 output[step] = token;

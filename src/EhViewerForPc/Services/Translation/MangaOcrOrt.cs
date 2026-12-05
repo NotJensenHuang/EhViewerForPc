@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text.Json;
 
 namespace EhViewerForPc.Services;
 
@@ -26,6 +25,7 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
     // OrtApi 从首字段起按指针编号。保持随包 DLL 与下面的 API 版本一致。
     private enum Slot
     {
+        GetErrorCode = 1,
         GetErrorMessage = 2,
         CreateEnv = 3,
         DisableTelemetryEvents = 6,
@@ -33,7 +33,6 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
         Run = 9,
         CreateSessionOptions = 10,
         SetSessionExecutionMode = 13,
-        EnableProfiling = 14,
         DisableMemPattern = 17,
         SetIntraOpNumThreads = 24,
         SetInterOpNumThreads = 25,
@@ -41,6 +40,8 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
         SessionGetOutputCount = 31,
         SessionGetInputName = 36,
         SessionGetOutputName = 37,
+        CreateRunOptions = 39,
+        RunOptionsSetTerminate = 46,
         CreateTensorWithDataAsOrtValue = 49,
         GetTensorMutableData = 51,
         GetTensorElementType = 60,
@@ -56,10 +57,12 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
         ReleaseMemoryInfo = 94,
         ReleaseSession = 95,
         ReleaseValue = 96,
+        ReleaseRunOptions = 97,
         ReleaseTensorTypeAndShapeInfo = 99,
         ReleaseSessionOptions = 100,
-        SessionEndProfiling = 110,
         AddFreeDimensionOverrideByName = 124,
+        AddSessionConfigEntry = 130,
+        GetExecutionProviderApi = 195,
     }
 
     internal MangaOcrOrt(string runtimeDirectory, bool useDirectMl = true)
@@ -70,7 +73,7 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
         string directory = Path.Combine(runtimeDirectory, "ort");
         try
         {
-            if (useDirectMl) _directMl = LoadPackagedLibrary(Path.Combine(directory, "DirectML.dll"));
+            if (useDirectMl) _directMl = LoadDirectMl(directory);
             _library = LoadPackagedLibrary(Path.Combine(directory, "onnxruntime.dll"));
             var getApiBase = (delegate* unmanaged<nint*>)NativeLibrary.GetExport(_library, "OrtGetApiBase");
             nint* apiBase = getApiBase();
@@ -99,11 +102,13 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
         }
     }
 
-    internal Session Open(string modelPath, string profilePrefix, int recognitionWidth = 0)
+    internal string? GpuName => _adapter?.Name;
+
+    internal Session Open(string modelPath)
     {
         if (!File.Exists(modelPath) || !MangaTranslationBackendService.IsLocalFile(modelPath))
             throw new MangaTranslationException("文字识别模型缺失或路径不可用。", requiresSetup: true);
-        return new Session(this, modelPath, profilePrefix, recognitionWidth);
+        return new Session(this, modelPath);
     }
 
     private nint At(Slot slot) => _api[(int)slot];
@@ -113,8 +118,9 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
         if (status == 0) return;
         try
         {
+            int code = ((delegate* unmanaged<nint, int>)At(Slot.GetErrorCode))(status);
             nint message = ((delegate* unmanaged<nint, nint>)At(Slot.GetErrorMessage))(status);
-            throw new InvalidOperationException(Marshal.PtrToStringUTF8(message) ?? "ONNX Runtime 调用失败。");
+            throw new OrtCallException(code, Marshal.PtrToStringUTF8(message) ?? "ONNX Runtime 调用失败。");
         }
         finally { Release(Slot.ReleaseStatus, status); }
     }
@@ -157,7 +163,7 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
         private nint _outputName;
         private bool _gpuVerified;
 
-        internal Session(MangaOcrOrt runtime, string modelPath, string profilePrefix, int recognitionWidth)
+        internal Session(MangaOcrOrt runtime, string modelPath)
         {
             _runtime = runtime;
             nint options = 0;
@@ -167,25 +173,11 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
                 SetOption(Slot.SetSessionExecutionMode, options, 0); // ORT_SEQUENTIAL
                 SetOption(Slot.SetIntraOpNumThreads, options, 1);
                 SetOption(Slot.SetInterOpNumThreads, options, 1);
-                if (runtime._useDirectMl)
-                {
-                    runtime.Check(((delegate* unmanaged<nint, nint>)runtime.At(Slot.DisableMemPattern))(options));
-                    var appendDirectMl = (delegate* unmanaged<nint, int, nint>)NativeLibrary.GetExport(
-                        runtime._library, "OrtSessionOptionsAppendExecutionProvider_DML");
-                    runtime.Check(appendDirectMl(options, 0));
-                    if (recognitionWidth > 0)
-                    {
-                        // rec.onnx 的批次和宽度为命名自由维度，高度 48 已固定在模型内。
-                        SetDimension(options, "DynamicDimension.0\0"u8, 1);
-                        SetDimension(options, "DynamicDimension.1\0"u8, recognitionWidth);
-                    }
-                    fixed (char* prefix = profilePrefix)
-                        runtime.Check(((delegate* unmanaged<nint, char*, nint>)runtime.At(Slot.EnableProfiling))(options, prefix));
-                }
+                if (runtime._useDirectMl) runtime.ConfigureDirectMl(options);
 
                 nint session = 0;
                 fixed (char* model = modelPath)
-                    runtime.Check(((delegate* unmanaged<nint, char*, nint, nint*, nint>)runtime.At(Slot.CreateSession))(
+                    runtime.CheckDevice(((delegate* unmanaged<nint, char*, nint, nint*, nint>)runtime.At(Slot.CreateSession))(
                         runtime._environment, model, options, &session));
                 _session = session;
                 _inputName = GetName(Slot.SessionGetInputCount, Slot.SessionGetInputName);
@@ -201,22 +193,26 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
 
         internal bool IsGpuVerified => _gpuVerified;
 
-        internal T Run<T>(float[] input, int width, int height, MangaOcrTensorReader<T> readResult)
+        internal T Run<T>(ReadOnlySpan<float> input, int width, int height, MangaOcrTensorReader<T> readResult, CancellationToken token)
         {
             if (width <= 0 || height <= 0 || width * (long)height * 3 != input.Length)
                 throw new ArgumentException("文字识别输入尺寸无效。", nameof(input));
-            return Run(input, [1, 3, height, width], readResult);
+            return Run(input, [1, 3, height, width], readResult, token);
         }
 
-        internal T RunGrayscaleImage<T>(ReadOnlySpan<float> input, int width, int height, MangaOcrTensorReader<T> readResult)
+        internal T RunGrayscaleImage<T>(ReadOnlySpan<float> input, int width, int height, MangaOcrTensorReader<T> readResult,
+            CancellationToken token)
         {
             if (width <= 0 || height <= 0 || width * (long)height != input.Length)
                 throw new ArgumentException("文字识别输入尺寸无效。", nameof(input));
-            return Run(input, [1, height, width, 1], readResult);
+            return Run(input, [1, height, width, 1], readResult, token);
         }
 
-        private T Run<T>(ReadOnlySpan<float> input, ReadOnlySpan<long> inputShape, MangaOcrTensorReader<T> readResult)
+        private T Run<T>(ReadOnlySpan<float> input, ReadOnlySpan<long> inputShape, MangaOcrTensorReader<T> readResult,
+            CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
+            nint options = 0;
             nint inputValue = 0;
             nint outputValue = 0;
             fixed (float* pixels = input)
@@ -227,17 +223,24 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
                     _runtime.Check(((delegate* unmanaged<nint, float*, nuint, long*, nuint, int, nint*, nint>)
                         _runtime.At(Slot.CreateTensorWithDataAsOrtValue))(_runtime._memoryInfo, pixels,
                             (nuint)input.Length * sizeof(float), shape, 4, FloatTensor, &inputValue));
+                    options = _runtime.CreateRunOptions(token);
+                    // 先注销取消回调，再释放运行选项。原生调用返回后才能释放图像张量。
+                    using CancellationTokenRegistration cancellation = _runtime.RegisterTermination(token, options);
                     nint inputName = _inputName;
                     nint outputName = _outputName;
-                    _runtime.Check(((delegate* unmanaged<nint, nint, nint*, nint*, nuint, nint*, nuint, nint*, nint>)
-                        _runtime.At(Slot.Run))(_session, 0, &inputName, &inputValue, 1, &outputName, 1, &outputValue));
-                    if (_runtime._useDirectMl && !_gpuVerified) VerifyGpuRun();
-                    return ReadOutput(outputValue, readResult);
+                    nint status = ((delegate* unmanaged<nint, nint, nint*, nint*, nuint, nint*, nuint, nint*, nint>)
+                        _runtime.At(Slot.Run))(_session, options, &inputName, &inputValue, 1, &outputName, 1, &outputValue);
+                    _runtime.CheckRun(status, token);
+                    T result = ReadOutput(outputValue, readResult);
+                    // 严格模式不允许把计算节点分配给 CPU。实际执行并读取输出后再报告 DirectML。
+                    _gpuVerified = _runtime._useDirectMl;
+                    return result;
                 }
                 finally
                 {
                     _runtime.Release(Slot.ReleaseValue, outputValue);
                     _runtime.Release(Slot.ReleaseValue, inputValue);
+                    _runtime.Release(Slot.ReleaseRunOptions, options);
                 }
             }
         }
@@ -266,34 +269,6 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
             finally { _runtime.Release(Slot.ReleaseTensorTypeAndShapeInfo, info); }
         }
 
-        private void VerifyGpuRun()
-        {
-            nint value = 0;
-            _runtime.Check(((delegate* unmanaged<nint, nint, nint*, nint>)_runtime.At(Slot.SessionEndProfiling))(
-                _session, _runtime._allocator, &value));
-            string? path;
-            try { path = Marshal.PtrToStringUTF8(value); }
-            finally { FreeAllocated(value); }
-            if (string.IsNullOrEmpty(path)) throw new InvalidOperationException("无法确认文字识别 GPU 执行情况。");
-
-            // DirectML 可以让少数算子留在 CPU。只有实际执行过 DirectML 节点才接受本次结果。
-            using (FileStream trace = File.OpenRead(path))
-            using (JsonDocument profile = JsonDocument.Parse(trace))
-            {
-                foreach (JsonElement entry in profile.RootElement.EnumerateArray())
-                {
-                    if (entry.TryGetProperty("args", out JsonElement args) && args.TryGetProperty("provider", out JsonElement provider) &&
-                        provider.ValueEquals(Provider))
-                    {
-                        _gpuVerified = true;
-                        break;
-                    }
-                }
-            }
-            File.Delete(path);
-            if (!_gpuVerified) throw new InvalidOperationException("文字识别模型未在 DirectML 上执行。");
-        }
-
         private nint GetName(Slot countSlot, Slot nameSlot)
         {
             nuint count;
@@ -307,13 +282,6 @@ internal sealed unsafe partial class MangaOcrOrt : IDisposable
 
         private void SetOption(Slot slot, nint options, int value) =>
             _runtime.Check(((delegate* unmanaged<nint, int, nint>)_runtime.At(slot))(options, value));
-
-        private void SetDimension(nint options, ReadOnlySpan<byte> name, long size)
-        {
-            fixed (byte* nativeName = name)
-                _runtime.Check(((delegate* unmanaged<nint, byte*, long, nint>)_runtime.At(Slot.AddFreeDimensionOverrideByName))(
-                    options, nativeName, size));
-        }
 
         private void FreeAllocated(nint pointer)
         {

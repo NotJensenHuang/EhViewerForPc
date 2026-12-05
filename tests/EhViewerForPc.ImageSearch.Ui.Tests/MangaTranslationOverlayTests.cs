@@ -250,15 +250,13 @@ public sealed class MangaTranslationOverlayTests
             SourceRegionIds = [1],
             BubbleInterior = new(110, 54, 92, 108),
         };
-        var response = new MangaTranslationResponse(1, 220, 180, "test", "test", [region])
+        var response = new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 220, 180, [region])
         {
             RawDetections = [new(1, owner, 0.95f), new(2, reviewed, 0.64f)],
             OcrObservations =
             [
-                new(1, owner, 0.95f, "source", 1, null, "source", 1,
-                    MangaOcrDirection.Vertical, MangaOcrRegionType.Unclassified, false) { OriginalDetectionIds = [1] },
-                new(2, reviewed, 0.64f, "0", 0.05f, null, "0", 0.05f,
-                    MangaOcrDirection.Horizontal, MangaOcrRegionType.Unclassified, true) { OriginalDetectionIds = [2] },
+                new(1, owner, 0.95f, "source", MangaOcrDirection.Vertical, MangaOcrReview.None) { OriginalDetectionIds = [1] },
+                new(2, reviewed, 0.64f, "0", MangaOcrDirection.Horizontal, MangaOcrReview.Truncated) { OriginalDetectionIds = [2] },
             ],
         };
         var coveredObservations = new HashSet<int>();

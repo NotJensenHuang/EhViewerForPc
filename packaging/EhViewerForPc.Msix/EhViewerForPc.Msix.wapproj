@@ -134,7 +134,7 @@
       <_EntryManagedPayload Include="@(WapProjPackageFile)" Condition="$([System.String]::Copy('%(WapProjPackageFile.TargetPath)').StartsWith('$(EntryPayloadPrefix)'))" />
     </ItemGroup>
     <ItemGroup Condition="'$(SkipAotPublish)' != 'true' or '@(_AotSourceFile)' != ''">
-      <_RequiredAotFile Include="EhViewerForPc.exe;libSkiaSharp.dll;libHarfBuzzSharp.dll;av_libglesv2.dll;e_sqlite3.dll" />
+      <_RequiredAotFile Include="EhViewerForPc.exe;libSkiaSharp.dll;libHarfBuzzSharp.dll;av_libglesv2.dll;e_sqlite3.dll;manga-native\gguf\mtmd.dll;manga-native\gguf\ggml-cpu-haswell.dll" />
     </ItemGroup>
     <Error Condition="'%(_RequiredAotFile.Identity)' != '' and !Exists('$(AotPayloadDir)\%(_RequiredAotFile.Identity)')"
            Text="MSIX 的 NativeAOT 发布目录缺少 %(_RequiredAotFile.Identity)。请重新执行 AOT 发布（不使用 SkipAotPublish）。" />
