@@ -58,7 +58,7 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
         var entries = new List<(GalleryItemViewModel? Item, WorkRecord Work, ReadingProgress Progress)>();
         foreach (var pair in _services.Progress.Snapshot())
         {
-            if (pair.Value.HiddenFromHistory || pair.Value.LastReadUtc == default) continue;
+            if (pair.Value.HiddenFromHistory || pair.Value.HistoryUtc == default) continue;
             local.TryGetValue(pair.Key, out var item);
             var work = _services.Works.Get(item?.WorkId ?? pair.Key);
             if (work is null && item is null) continue;
@@ -66,7 +66,7 @@ public sealed partial class HistoryViewModel : ObservableObject, IDisposable
             entries.Add((item, work, pair.Value));
         }
         int limit = _services.Settings.Online.HistoryDisplayLimit;
-        Items = entries.OrderByDescending(e => e.Progress.LastReadUtc)
+        Items = entries.OrderByDescending(e => e.Progress.HistoryUtc)
             .DistinctBy(e => e.Work.WorkId)
             .Take(limit > 0 ? limit : int.MaxValue)
             .Select(e => new HistoryEntryViewModel(e.Item, e.Work, e.Progress, _services, this)).ToArray();
@@ -198,7 +198,7 @@ public sealed partial class HistoryEntryViewModel : ObservableObject
     public string ProgressText => PageCount <= 0 ? "无可读页面" : _progress.Completed ? "已读完" : $"第 {_progress.PageNumber} 页";
     public double ProgressFraction => PageCount <= 0 ? 0 : _progress.Completed ? 1 : Math.Clamp(_progress.PageNumber / (double)PageCount, 0, 1);
     public string ProgressDetail => PageCount <= 0 ? ProgressText : ProgressText + $" / 共 {PageCount} 页";
-    public DateTime LastReadUtc => _progress.LastReadUtc;
+    public DateTime LastReadUtc => _progress.HistoryUtc;
     public string LastReadText => FormatLastRead(LastReadUtc);
     public string SourceText => Item?.SourceName ?? (Work.Token.Length > 0 ? "在线" : "原资料库不可用");
     public string MetaText => ProgressDetail + " · " + SourceText;

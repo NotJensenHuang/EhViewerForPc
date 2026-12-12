@@ -39,7 +39,12 @@ public sealed partial class OnlineFeedViewModel
     }
     [RelayCommand] private void OpenRanking(EhRankingEntry? entry)
     {
-        if (entry is null || !Uri.TryCreate(entry.Href, UriKind.Absolute, out var target) || target.Scheme != "https") return;
+        if (entry == null) return;
+        if (!Uri.TryCreate(entry.Href, UriKind.Absolute, out var target) || target.Scheme != "https")
+        {
+            SearchRankingLabel(entry.Label);
+            return;
+        }
         if (target.Host is "e-hentai.org" or "exhentai.org")
         {
             if (EhUrls.TryParseGalleryHref(entry.Href, out long gid, out string token))
@@ -49,9 +54,18 @@ public sealed partial class OnlineFeedViewModel
                 ApplyRequest(new() { Mode = EhSearchMode.Uploader, Query = Uri.UnescapeDataString(target.AbsolutePath[10..]).Replace('+', ' ') });
                 _ = SearchAsync();
             }
-            else _host.OpenExternal(entry.Href);
+            else SearchRankingLabel(entry.Label);
         }
         else if (target.Host == "forums.e-hentai.org") _host.OpenExternal(entry.Href);
+        else SearchRankingLabel(entry.Label);
+    }
+
+    private void SearchRankingLabel(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return;
+        int dot = label.IndexOf(". ", StringComparison.Ordinal);
+        if (dot > 0 && int.TryParse(label.AsSpan(0, dot), out _)) label = label[(dot + 2)..];
+        RunLinkedSearch(_host.Site, new() { Query = label.Trim(), AdvancedEnabled = false });
     }
     private async Task LoadRankingOverviewAsync()
     {

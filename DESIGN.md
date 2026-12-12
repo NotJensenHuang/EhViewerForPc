@@ -123,6 +123,8 @@ components:
 
 ## Reader and Search States
 
+- Keep both online layouts in the shared card template. Place the compact options and removable tag selection above the list, limit the header height and keep results scrollable. Clipboard prompts expose only the gallery number.
+
 - Download management keeps filters and confirmation in a scrollable header above a virtualized queue. Keep arrow controls available alongside dragging, and show the full folder path before recycling a copy.
 
 - 下载入队后，本地库卡片显示队列状态。首张图片保存后，同一张卡片显示封面并启用阅读；后续原位更新页数和进度环。离开阅读器时更新对应作品的进度。

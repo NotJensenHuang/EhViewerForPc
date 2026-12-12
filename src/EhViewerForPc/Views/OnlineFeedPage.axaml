@@ -8,7 +8,8 @@
              x:Class="EhViewerForPc.Views.OnlineFeedPage"
              x:DataType="vm:OnlineFeedViewModel">
   <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto" IsVisible="{Binding !Selecting}">
+    <ScrollViewer x:Name="FeedHeader" MaxHeight="400" IsVisible="{Binding !Selecting}" VerticalScrollBarVisibility="Auto">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto">
     <!-- Shared feed actions; continuation belongs to the scroll surface. -->
     <WrapPanel Grid.Row="0" Classes="actions" Orientation="Horizontal" Margin="24,16,24,8">
       <Button Content="高级选项" Classes="chip" Classes.active="{Binding ShowAdvanced}"
@@ -32,8 +33,9 @@
           <DataTemplate x:DataType="vm:FeedOption"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
         </ComboBox.ItemTemplate>
       </ComboBox>
-      <Button Content="随机一本" Command="{Binding RandomFavoriteCommand}" IsVisible="{Binding IsFavorites}"
-              ToolTip.Tip="从当前已加载的收藏中随机打开一本" />
+      <Button Content="列表选项" Command="{Binding ToggleDisplayCommand}" />
+      <Button Content="随机一本" Command="{Binding RandomFavoriteCommand}" IsVisible="{Binding !ShowRankingOverview}"
+              ToolTip.Tip="从当前已加载的画廊中随机打开一本" />
       <Button Content="多选" Command="{Binding ToggleSelectionCommand}" IsEnabled="{Binding IsIdle}"
               IsVisible="{Binding !ShowRankingOverview}" AutomationProperties.AutomationId="Online.Select" />
       <Button Content="刷新" Command="{Binding RefreshCommand}" />
@@ -45,10 +47,12 @@
     </WrapPanel>
 
     <!-- Search bar (browse page) -->
-    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="24,0,24,8" IsVisible="{Binding ShowSearchBar}">
+    <Grid Grid.Row="1" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="24,0,24,8" IsVisible="{Binding ShowSearchBar}">
       <TextBox x:Name="SearchBox" Text="{Binding Query}" KeyDown="OnSearchKeyDown"
                PlaceholderText="搜索关键词、标签、GID 或画廊链接" />
       <Button Grid.Column="1" Classes="accent" Content="搜索" Command="{Binding SearchCommand}" MinWidth="88" />
+      <ComboBox Grid.Row="1" Grid.ColumnSpan="2" ItemsSource="{Binding Suggestions}" SelectionChanged="OnSuggestion"
+                HorizontalAlignment="Stretch" IsVisible="{Binding !!Suggestions.Length}" PlaceholderText="搜索历史与标签建议" />
     </Grid>
 
     <!-- Favourite search: elastic input, actions wrap as a group. -->
@@ -68,6 +72,7 @@
               ToolTip.Tip="切换站点收藏排序，可能同时影响网页版" />
       <TextBox Width="186" Margin="0,0,8,6" PlaceholderText="页码或 YYYY-MM-DD" Text="{Binding FavoriteJump}" AutomationProperties.Name="收藏页码或日期" />
       <Button Content="跳转" Command="{Binding JumpFavoriteCommand}" />
+      <Button Content="跨页随机" Command="{Binding RandomAcrossPagesCommand}" ToolTip.Tip="再加载最多四页，从已加载的全部收藏中随机打开一本" />
     </WrapPanel>
     <ItemsControl Grid.Row="2" ItemsSource="{Binding Tabs}" Margin="24,0,24,10" IsVisible="{Binding ShowTabs}">
       <ItemsControl.ItemsPanel>
@@ -93,6 +98,7 @@
       <WrapPanel Grid.Column="1" Classes="actions" VerticalAlignment="Center">
         <Button Content="加入书签栏" Command="{Binding SaveSearchCommand}" />
         <Button Content="清除搜索" Classes="ghost" Command="{Binding ClearSearchCommand}" />
+        <Button Content="撤回上个标签" Command="{Binding UndoTagCommand}" IsVisible="{Binding HasTagLayers}" ToolTip.Tip="{Binding TagStackText}" />
       </WrapPanel>
     </controls:AdaptiveGrid>
 
@@ -190,12 +196,25 @@
                   <Button Content="更新标签库" Command="{Binding UpdateTagDatabaseCommand}" />
                 </WrapPanel>
               </controls:AdaptiveGrid>
+              <WrapPanel Classes="actions">
+                <ComboBox ItemsSource="{Binding TagGroups}" SelectedItem="{Binding TagGroup}" Width="146" AutomationProperties.Name="标签分组" />
+                <Button Content="插入已选标签" Command="{Binding ApplyTagsCommand}" IsEnabled="{Binding !!PickedTags.Length}" />
+              </WrapPanel>
+              <ItemsControl ItemsSource="{Binding PickedTags}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:TagLookupItem">
+                  <Button Content="{Binding Term}" Click="OnPickTag" Tag="{Binding}" Margin="0,0,6,4" ToolTip.Tip="移出已选标签" />
+                </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
               <TextBlock Text="{Binding TagStatus}" TextWrapping="Wrap" Classes="caption" />
               <ItemsControl ItemsSource="{Binding TagMatches}">
                 <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:TagLookupItem">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                   <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Tag="{Binding}" Click="OnInsertTag" Margin="0,0,0,4">
                     <StackPanel><TextBlock Text="{Binding Translation}" /><TextBlock Text="{Binding Term}" Classes="caption" /></StackPanel>
                   </Button>
+                  <Button Grid.Column="1" Content="选取" Click="OnPickTag" Tag="{Binding}" />
+                  </Grid>
                 </DataTemplate></ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
@@ -215,8 +234,10 @@
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:TextItem">
-                  <Button Classes="chip" Content="{Binding Text}" Tag="{Binding Text}" Margin="0,0,8,8"
-                          Click="OnHistoryClick" />
+                  <StackPanel Orientation="Horizontal" Margin="0,0,8,8">
+                    <Button Classes="chip" MaxWidth="280" Content="{Binding Text}" Tag="{Binding Text}" Click="OnHistoryClick" />
+                    <Button Classes="ghost" Content="×" Tag="{Binding Text}" Click="OnDeleteHistory" ToolTip.Tip="删除此条搜索记录" />
+                  </StackPanel>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -249,7 +270,44 @@
       </ScrollViewer>
     </Border>
 
+    <StackPanel Grid.Row="4" Margin="24,0,24,4" Spacing="4">
+      <StackPanel IsVisible="{Binding ShowDisplay}" Spacing="4">
+        <WrapPanel Classes="actions">
+          <CheckBox Content="详情列表" IsChecked="{Binding DetailRows}" />
+          <ComboBox ItemsSource="{Binding DisplaySizes}" SelectedIndex="{Binding DisplaySize}" Width="96" AutomationProperties.Name="列表尺寸" />
+          <CheckBox Content="日文标题优先" IsChecked="{Binding PreferJapanese}" ToolTip.Tip="刷新后补取缺失的日文标题" />
+          <CheckBox Content="页数" IsChecked="{Binding ShowPageCounts}" />
+          <CheckBox Content="阅读进度" IsChecked="{Binding ShowCardProgress}" />
+        </WrapPanel>
+        <WrapPanel Classes="actions" IsVisible="{Binding IsFront}">
+          <TextBox Width="182" Text="{Binding JumpPosition}" PlaceholderText="页码或 YYYY-MM-DD" Margin="0,0,6,4" />
+          <Button Content="跳转" Command="{Binding JumpListCommand}" />
+          <TextBlock Text="启动页" VerticalAlignment="Center" Margin="8,0,8,4" />
+          <ComboBox ItemsSource="{Binding StartTabs}" SelectedIndex="{Binding StartTab}" Width="100" AutomationProperties.Name="启动页" />
+        </WrapPanel>
+        <WrapPanel Classes="actions" IsVisible="{Binding IsFront}">
+          <CheckBox Content="叠加标签" IsChecked="{Binding StackTags}" />
+          <CheckBox Content="详情记入历史" IsChecked="{Binding RememberVisits}" />
+          <CheckBox Content="激活时检查剪贴板链接" IsChecked="{Binding CheckClipboard}" />
+          <CheckBox Content="每天启动时更新标签库" IsChecked="{Binding AutoUpdateTags}" />
+        </WrapPanel>
+      </StackPanel>
+      <StackPanel IsVisible="{Binding !!CardTagTitle.Length}">
+        <Grid ColumnDefinitions="*,Auto">
+          <SelectableTextBlock Text="{Binding CardTagTitle}" MaxLines="2" TextWrapping="Wrap" />
+          <Button Grid.Column="1" Content="关闭标签" Command="{Binding CloseCardTagsCommand}" />
+        </Grid>
+        <ItemsControl ItemsSource="{Binding CardTags}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:TagLookupItem">
+            <Button Content="{Binding Term}" MaxWidth="340" Tag="{Binding}" Click="OnSearchCardTag" ToolTip.Tip="{Binding Translation}" Margin="0,0,6,6" />
+          </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+      <controls:LocalCopyDeletionView DataContext="{Binding Deletion}" />
+    </StackPanel>
     </Grid>
+    </ScrollViewer>
     <ScrollViewer IsVisible="{Binding Selecting}" MaxHeight="192" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="24,12,24,8" Spacing="6">
         <WrapPanel Classes="actions">
@@ -287,7 +345,7 @@
       <ScrollViewer x:Name="GalleryScroll" VerticalScrollBarVisibility="Auto" IsVisible="{Binding !ShowRankingOverview}"
                     ScrollChanged="OnGalleryScrollChanged">
         <StackPanel Margin="24,0,24,20" Spacing="14">
-          <ir:ItemsRepeater ItemsSource="{Binding Items}" ItemTemplate="{StaticResource OnlineGalleryCard}">
+          <ir:ItemsRepeater x:Name="FeedCards" ItemsSource="{Binding Items}" ItemTemplate="{StaticResource OnlineGalleryCard}">
             <ir:ItemsRepeater.Layout>
               <layout:UniformGridLayout MinItemWidth="196" MinItemHeight="352"
                                         MinColumnSpacing="14" MinRowSpacing="14"

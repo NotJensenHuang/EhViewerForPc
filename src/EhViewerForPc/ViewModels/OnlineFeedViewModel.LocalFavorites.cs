@@ -35,6 +35,7 @@ public sealed partial class OnlineFeedViewModel
                         meta?.Tags.Any(t => t.Contains(query, StringComparison.OrdinalIgnoreCase)) != true) continue;
                     var item = new EhGallerySummary
                     {
+                        JapaneseTitle = meta?.JapaneseTitle ?? "",
                         Gid = work.Gid.Value, Site = work.OriginSite ?? site, Token = work.Token, Title = work.Title,
                         ThumbUrl = work.ThumbnailUrl, Pages = work.PageCount, Category = meta?.Category ?? "",
                         Rating = meta?.Rating ?? 0, Posted = meta?.Posted ?? "", Uploader = meta?.Uploader ?? "",

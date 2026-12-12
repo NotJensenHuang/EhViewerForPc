@@ -8,6 +8,8 @@ namespace EhViewerForPc.ViewModels;
 public sealed partial class OnlineGalleryViewModel
 {
     public bool CanSearchCover => CoverRequest is RemoteImageRequest;
+    internal IImageRequest? CommentImageRequest(Uri image) => _disposed ? null :
+        _services.OnlineImages.CreateThumbnailRequest(image.AbsoluteUri, site: _details?.Site ?? _summary.Site);
     public string LocalFavoriteText => _services.Progress.Favorite(Gid.ToString()) ? "取消本地收藏" : "加入本地收藏";
 
     [RelayCommand]
@@ -21,6 +23,15 @@ public sealed partial class OnlineGalleryViewModel
     }
 
     private bool _ratingVisible;
+
+    [RelayCommand]
+    private void HideUploader()
+    {
+        if (_disposed || _details == null || _host is not ShellViewModel shell || shell.Settings.IsSaving) return;
+        if (string.IsNullOrWhiteSpace(_details.Uploader)) { StatusText = "没有上传者信息"; return; }
+        StatusText = shell.Settings.AddHiddenTag(_details.Uploader, FilterTarget.Uploader)
+            ? "上传者已加入本机过滤，刷新列表后生效" : "已有相同的上传者规则";
+    }
 
     private void BuildMetadata(EhGalleryDetails details, bool persist = true)
     {
@@ -40,7 +51,15 @@ public sealed partial class OnlineGalleryViewModel
                 Query = details.Uploader,
             })));
 
-        foreach (var version in details.NewVersions) AddLink("站点新版", version);
+        foreach (var version in details.NewVersions)
+        {
+            AddLink("站点新版", version);
+            if (version.Gid <= 0 || version.Gid == details.Gid || version.Token.Length == 0) continue;
+            Presentation.Add("另下新版", $"下载 #{version.Gid}，保留旧版", new AsyncRelayCommand(async () =>
+            {
+                if (!_disposed && _details == details) await _host.DownloadAsync(version);
+            }));
+        }
         if (details.ParentGallery is { } parent) AddLink("父画廊", parent);
         else Presentation.Add("父画廊", details.Parent);
         Presentation.Add("可见性", details.Visible);

@@ -88,6 +88,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
         }
 
         _selectedTab = Tabs.Count > 0 ? Tabs[0] : null;
+        if (IsFront) _selectedTab = Tabs[StartTab];
         if (IsFavorites)
         {
             int preferred = _services.Settings.Online.DefaultFavoriteSlot;
@@ -181,7 +182,10 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     public string Query
     {
         get => _query;
-        set => SetProperty(ref _query, value);
+        set
+        {
+            if (SetProperty(ref _query, value)) _ = SuggestAsync(value.Trim());
+        }
     }
 
     public string MinPages
@@ -277,6 +281,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     {
         if (BatchBusy) return;
         if (ReferenceEquals(value, _selectedTab)) return;
+        ClearLayers();
         if (_selectedTab is not null) _selectedTab.IsActive = false;
         _selectedTab = value;
         value.IsActive = true;
@@ -382,7 +387,22 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     public void RunLinkedSearch(EhSite site, EhSearchRequest request)
     {
+        if (StackTags && request.Mode == EhSearchMode.Tag && !string.IsNullOrWhiteSpace(request.Query))
+        {
+            if (_tagSite != site) ClearLayers();
+            _tagSite = site;
+            if (!_tagTerms.Contains(request.Query, StringComparer.OrdinalIgnoreCase)) _tagTerms.Add(request.Query);
+            RunLayers();
+            return;
+        }
+        ClearLayers();
+        ExecuteLinkedSearch(site, request);
+    }
+
+    private void ExecuteLinkedSearch(EhSite site, EhSearchRequest request)
+    {
         ApplyRequest(request);
+        DismissSuggestions();
         _linkedSite = site;
         _searchRequest = request;
         _imageResults = false;
@@ -402,6 +422,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SearchAsync()
     {
+        DismissSuggestions();
         if (_disposed) return;
         if (EhUrls.TryParseGalleryUrl(Query, out EhSite site, out long gid, out string token))
         {
@@ -414,6 +435,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
         EhSearchRequest request;
         try { request = BuildRequest(); }
         catch (ArgumentException error) { StatusText = error.Message; return; }
+        ClearLayers();
         _linkedSite = null;
         _searchRequest = request;
         _imageResults = false;
@@ -426,6 +448,8 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ClearSearchAsync()
     {
+        ClearLayers();
+        _linkedSite = null;
         Query = string.Empty;
         _imageResults = false;
         if (!_searchMode)
@@ -515,6 +539,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     private void ResetList()
     {
+        CloseCardTags();
         ClearSelection();
         _loadedUrls.Clear();
         _loadedGids.Clear();
@@ -589,8 +614,8 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     private async Task PrepareFiltersAsync(EhGalleryListPage page, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        int missing = await _services.Online.FillFilterMetadataAsync(page, _services.Settings.Online.Filters, token);
-        if (missing > 0) page.StatusMessage = $"有 {missing} 项缺少过滤所需信息，缺失字段按未命中处理";
+        int missing = await _services.Online.FillFilterMetadataAsync(page, _services.Settings.Online.Filters, token, PreferJapanese);
+        if (missing > 0) page.StatusMessage = $"有 {missing} 项未能补全信息，保留原始标题，缺失字段按未命中处理";
     }
 
     private async Task FetchListAsync(string url, int target, bool reset)

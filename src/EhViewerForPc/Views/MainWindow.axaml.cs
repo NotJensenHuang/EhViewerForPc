@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using EhViewerForPc.Core.Models;
@@ -113,6 +114,8 @@ public partial class MainWindow : Window
         DataContext = shell;
 
         AppSettings settings = AppServices.Current.Settings;
+        Activated += OnClipboardActivation;
+        Opened += (_, _) => _ = shell.Online.CheckTagUpdateAsync();
         Width = Math.Clamp(settings.WindowWidth, 540, 10000);
         Height = Math.Clamp(settings.WindowHeight, 420, 10000);
         if (settings.WindowMaximized) WindowState = WindowState.Maximized;
@@ -635,10 +638,47 @@ public partial class MainWindow : Window
         ReaderHeader.IsVisible = reader;
         ReaderHeader.DataContext = reader ? (ContentHost.Content as ReaderPage)?.DataContext : null;
     }
+    private string _lastGalleryLink = "";
+    private EhGallerySummary? _fromClipboard;
+
+    private async void OnClipboardActivation(object? sender, EventArgs e)
+    {
+        if (_closing || _shell?.Online.CheckClipboard != true || Clipboard == null || ActiveReader != null) return;
+        try
+        {
+            string? value = (await Clipboard.TryGetTextAsync())?.Trim();
+            if (_closing || _shell?.Online.CheckClipboard != true || !IsActive) return;
+            OnClipboardIgnore(null, new RoutedEventArgs());
+            if (value is not { Length: > 0 and < 2048 } ||
+                !EhUrls.TryParseGalleryUrl(value, out var site, out long gid, out string token)) return;
+            string key = $"{site}/{gid}/{token}";
+            if (key == _lastGalleryLink) return;
+            _lastGalleryLink = key;
+            _fromClipboard = new() { Site = site, Gid = gid, Token = token, Title = $"#{gid}" };
+            ClipboardLabel.Text = $"剪贴板中有画廊 #{gid}";
+            ClipboardNotice.IsVisible = true;
+        }
+        catch (Exception) { /* 剪贴板被其他程序占用时不打断导航。 */ }
+    }
+
+    private void OnClipboardOpen(object? sender, RoutedEventArgs e)
+    {
+        var summary = _fromClipboard;
+        OnClipboardIgnore(sender, e);
+        if (summary != null && _shell?.Online.CheckClipboard == true) _shell.OpenGallery(summary);
+    }
+
+    private void OnClipboardIgnore(object? sender, RoutedEventArgs e)
+    {
+        _fromClipboard = null;
+        ClipboardNotice.IsVisible = false;
+    }
+
     private void PopDocument()
     {
         _imageReadSequence++;
         if (_shell?.Settings.IsSaving == true) return;
+        if (ContentHost.Content is OnlineFeedPage { DataContext: OnlineFeedViewModel feed } && feed.TryPopTag()) return;
         ContentHost.GoBack();
     }
     private void CloseDocument(DocumentPage page)

@@ -118,7 +118,21 @@ public sealed partial class OnlineGalleryItemViewModel : ObservableObject
     private void SearchGid() => _host.SearchTag("gid:" + Summary.Gid);
 
     public long Gid => Summary.Gid;
-    public string Title => Summary.Title;
+    public string Title => _feed?.PreferJapanese == true && Summary.JapaneseTitle.Length > 0 ? Summary.JapaneseTitle : Summary.Title;
+    public bool DetailRows => _feed?.DetailRows == true;
+    public double ItemHeight => _feed?.ItemHeight ?? 352;
+    public double CoverHeight => DetailRows ? ItemHeight : ItemHeight - 94;
+    public double CoverWidth => DetailRows ? ItemHeight * 0.70 : double.NaN;
+    public int CoverRows => DetailRows ? 5 : 1;
+    public int TextColumn => DetailRows ? 1 : 0;
+    public int TextSpan => DetailRows ? 1 : 2;
+    [RelayCommand] private void CopyTitle() => _feed?.RequestCopy(Title);
+    public string DetailCaption => string.Join(" · ", new[] { Summary.Uploader, Summary.CategoryDisplay, GidText }.Where(t => t.Length > 0));
+    public bool HasFeed => _feed != null;
+    internal void RefreshDisplay() => OnPropertyChanged(string.Empty);
+    [RelayCommand] private Task ShowTagsAsync() => _feed?.ShowTagsAsync(Summary) ?? Task.CompletedTask;
+    [RelayCommand] private void FavoriteLocal() => _feed?.FavoriteFromCard(Summary);
+    [RelayCommand] private void ReviewCopy() => _feed?.ReviewFromCard(Gid);
     public string GidText => "#" + Summary.Gid;
     public string CategoryText
     {
@@ -179,7 +193,8 @@ public sealed partial class OnlineGalleryItemViewModel : ObservableObject
     {
         get
         {
-            var parts = new List<string>(3) { PagesText };
+            var parts = new List<string>(2);
+            if (_feed?.ShowPageCounts != false) parts.Add(PagesText);
             if (HasPosted) parts.Add(PostedText);
             return string.Join(" · ", parts);
         }
@@ -193,7 +208,7 @@ public sealed partial class OnlineGalleryItemViewModel : ObservableObject
         _ => string.Empty,
     };
 
-    public bool HasProgress => ProgressText.Length > 0;
+    public bool HasProgress => _feed?.ShowCardProgress != false && ProgressText.Length > 0;
     public bool IsFavorite => Summary.IsCloudFavorite || _progress?.Favorite == true;
     public string FavoriteBadge => (Summary.IsCloudFavorite, _progress?.Favorite == true) switch
     {
@@ -287,6 +302,8 @@ public sealed partial class CategoryToggle : ObservableObject
 
 public sealed class TagChip
 {
+    public string Definition { get; init; } = "";
+    public string Tooltip => Definition.Length == 0 ? Term : Term + Environment.NewLine + Definition;
     public required string Display { get; init; }
     public required string Term { get; init; }
     public bool IsNamespace { get; init; }
@@ -306,6 +323,26 @@ public sealed partial class CommentItemViewModel : ObservableObject
     {
         Comment = comment;
         _owner = owner;
+        PreviewLinks = comment.Parts.Select(p => p.Image).OfType<Uri>()
+            .Where(u => u is { Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 } &&
+                (u.Host is "ehgt.org" or "s.exhentai.org" || u.Host.EndsWith(".ehgt.org", StringComparison.OrdinalIgnoreCase)))
+            .Distinct().ToArray();
+    }
+
+    public Uri[] PreviewLinks { get; }
+    [ObservableProperty] private IImageRequest? _commentImage;
+    private int _imageIndex;
+    public string PreviewLabel => CommentImage == null ? "查看评论图片" : _imageIndex < PreviewLinks.Length ? "下一张图片" : "收起图片";
+    [RelayCommand]
+    private void PreviewImage()
+    {
+        if (_imageIndex < PreviewLinks.Length) CommentImage = _owner.CommentImageRequest(PreviewLinks[_imageIndex++]);
+        else
+        {
+            _imageIndex = 0;
+            CommentImage = null;
+        }
+        OnPropertyChanged(nameof(PreviewLabel));
     }
 
     public EhComment Comment { get; }

@@ -27,6 +27,7 @@
           <Button Content="重新检查收藏" Classes="ghost" Command="{Binding CheckFavoriteCommand}"
                   IsVisible="{Binding FavoriteNeedsCheck}" IsEnabled="{Binding !FavoriteBusy}" />
           <Button Content="相似画廊" Command="{Binding FindSimilarCommand}" IsVisible="{Binding HasDetails}" />
+          <Button Content="隐藏此上传者" Command="{Binding HideUploaderCommand}" IsVisible="{Binding HasDetails}" />
           <Button Content="用封面搜图" Command="{Binding SearchCoverCommand}" IsVisible="{Binding CanSearchCover}"
                   ToolTip.Tip="将封面带到在线图片搜索，确认后才会上传" />
           <Button Content="刷新" Classes="ghost" Command="{Binding RefreshCommand}" />
@@ -150,6 +151,8 @@
                         </Grid>
                         <controls:CommentBody Item="{Binding}" LinkBrush="{DynamicResource AppAccentBrush}"
                                               TextWrapping="Wrap" FontSize="12" />
+                        <Button IsVisible="{Binding !!PreviewLinks.Length}" Content="{Binding PreviewLabel}" Command="{Binding PreviewImageCommand}" />
+                        <controls:AsyncImage Source="{Binding CommentImage}" IsVisible="{Binding !!CommentImage}" Height="192" Stretch="Uniform" />
                         <WrapPanel Classes="actions">
                           <SelectableTextBlock Text="{Binding ScoreText}" Classes="caption" VerticalAlignment="Center" />
                           <Button Content="{Binding UpText}" Classes="ghost" FontSize="12" Padding="5,0" MinHeight="0"

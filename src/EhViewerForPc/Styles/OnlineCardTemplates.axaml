@@ -10,13 +10,18 @@
         <ContextMenu IsEnabled="{Binding !Selecting}">
           <MenuItem Header="在线阅读" Command="{Binding ReadOnlineCommand}" />
           <MenuItem Header="下载" Command="{Binding DownloadCommand}" />
+          <MenuItem Header="加入本地收藏" Command="{Binding FavoriteLocalCommand}" IsVisible="{Binding HasFeed}" />
+          <MenuItem Header="查看标签" Command="{Binding ShowTagsCommand}" IsVisible="{Binding HasFeed}" />
+          <MenuItem Header="复制标题" Command="{Binding CopyTitleCommand}" IsVisible="{Binding HasFeed}" />
+          <MenuItem Header="核对并删除本地副本…" Command="{Binding ReviewCopyCommand}" IsVisible="{Binding IsInLocalLibrary}" IsEnabled="{Binding HasFeed}" />
           <MenuItem Header="在浏览器中打开" Command="{Binding OpenInBrowserCommand}" />
           <Separator />
           <MenuItem Header="搜索该 GID" Command="{Binding SearchGidCommand}" />
         </ContextMenu>
       </Button.ContextMenu>
-      <Grid RowDefinitions="258,Auto,24,*" Height="352">
-        <Border CornerRadius="8" ClipToBounds="True" Background="{DynamicResource AppBgAltBrush}">
+      <Grid RowDefinitions="Auto,Auto,24,*,Auto" ColumnDefinitions="*,2*" ColumnSpacing="10" Height="{Binding ItemHeight}">
+        <Border CornerRadius="8" ClipToBounds="True" Background="{DynamicResource AppBgAltBrush}"
+                Grid.ColumnSpan="{Binding TextSpan}" Grid.RowSpan="{Binding CoverRows}" Height="{Binding CoverHeight}">
           <Grid>
             <controls:AsyncImage Source="{Binding CoverRequest}" Stretch="UniformToFill" />
 
@@ -44,10 +49,10 @@
           </Grid>
         </Border>
 
-        <TextBlock Grid.Row="1" Classes="title" Text="{Binding Title}" TextWrapping="Wrap"
+        <TextBlock Grid.Row="1" Grid.Column="{Binding TextColumn}" Grid.ColumnSpan="{Binding TextSpan}" Classes="title" Text="{Binding Title}" TextWrapping="Wrap"
                    MaxLines="2" Height="40" Margin="0,8,0,0" />
 
-        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+        <Grid Grid.Row="2" Grid.Column="{Binding TextColumn}" Grid.ColumnSpan="{Binding TextSpan}" ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
           <TextBlock Text="{Binding RatingLabel}" FontSize="12" Foreground="{DynamicResource AppTextBrush}"
                      VerticalAlignment="Center" AutomationProperties.AutomationId="Online.Rating" />
           <Border Grid.Column="1" Background="{DynamicResource AppLocalBadgeBgBrush}" CornerRadius="4" Padding="6,2"
@@ -56,7 +61,9 @@
                        Foreground="{DynamicResource AppLocalBadgeTextBrush}" />
           </Border>
         </Grid>
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
+        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding DetailCaption}" TextWrapping="Wrap" MaxLines="2"
+                   Classes="secondary" Margin="0,8,0,0" IsVisible="{Binding DetailRows}" />
+        <Grid Grid.Row="4" Grid.Column="{Binding TextColumn}" Grid.ColumnSpan="{Binding TextSpan}" ColumnDefinitions="*,Auto" VerticalAlignment="Bottom">
           <TextBlock Classes="caption" Text="{Binding MetaText}" TextTrimming="CharacterEllipsis" />
           <TextBlock Grid.Column="1" Classes="caption" Text="{Binding ProgressText}"
                      Foreground="{DynamicResource AppAccentBrush}" IsVisible="{Binding HasProgress}" />

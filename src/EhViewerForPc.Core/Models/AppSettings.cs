@@ -414,6 +414,17 @@ public sealed class NetworkSettings
 /// </summary>
 public sealed class OnlineSettings
 {
+    public int StartTab { get; set; }
+    public int CardSize { get; set; } = 1;
+    public int DetailSize { get; set; } = 1;
+    public bool DetailRows { get; set; }
+    public bool PreferJapanese { get; set; }
+    public bool ShowPageCounts { get; set; } = true;
+    public bool ShowCardProgress { get; set; } = true;
+    public bool StackTags { get; set; }
+    public bool CheckClipboard { get; set; }
+    public bool AutoUpdateTags { get; set; }
+    public bool RememberVisits { get; set; }
     /// <summary>Community translation database (compressed JSON, ~1.3 MB).</summary>
     public const string DefaultTagTranslationUrl =
         "https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.json.gz";

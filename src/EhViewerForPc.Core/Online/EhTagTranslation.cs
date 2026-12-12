@@ -20,6 +20,7 @@ public sealed class TagTranslationDatabase
 
     /// <summary>Site namespace → translated namespace ("female" → "女性").</summary>
     public Dictionary<string, string> Namespaces { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> Definitions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>"namespace:tag" → translated tag name.</summary>
     public Dictionary<string, string> Tags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -89,7 +90,13 @@ public static class TagTranslationParser
                 if (translated.Length == 0) continue;
 
                 if (isNamespaceRow) database.Namespaces[entry.Name] = translated;
-                else database.Tags[ns + ":" + entry.Name] = translated;
+                else
+                {
+                    var term = ns + ":" + entry.Name;
+                    database.Tags[term] = translated;
+                    if (entry.Value.TryGetProperty("intro", out var intro) && intro.ValueKind == JsonValueKind.String &&
+                        intro.GetString() is { Length: > 0 } text) database.Definitions[term] = text;
+                }
             }
         }
 

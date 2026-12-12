@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -21,24 +22,69 @@ public partial class OnlineFeedPage : UserControl
         SizeChanged += (_, _) =>
         {
             SearchOptionsScroll.MaxHeight = Math.Clamp(Bounds.Height - 210, 100, 400);
+            FeedHeader.MaxHeight = Math.Clamp(Bounds.Height - 136, 116, 590);
             QueueLoadCheck();
         };
         Loaded += (_, _) => ObserveViewModel();
         DataContextChanged += (_, _) => { if (IsLoaded) ObserveViewModel(); };
         Unloaded += (_, _) =>
         {
-            if (_observed is not null) _observed.PropertyChanged -= OnListingChanged;
+            DetachListing();
             _observed = null;
         };
     }
 
     private void ObserveViewModel()
     {
-        if (_observed is not null) _observed.PropertyChanged -= OnListingChanged;
+        DetachListing();
         _observed = DataContext as OnlineFeedViewModel;
-        if (_observed is not null) _observed.PropertyChanged += OnListingChanged;
+        if (_observed is not null)
+        {
+            _observed.CopyRequested += CopyTitle;
+            _observed.PropertyChanged += OnListingChanged;
+            _observed.RefreshDisplay();
+        }
         UpdateListPosition();
         QueueLoadCheck();
+    }
+
+    private void DetachListing()
+    {
+        if (_observed == null) return;
+        _observed.PropertyChanged -= OnListingChanged;
+        _observed.CopyRequested -= CopyTitle;
+    }
+
+    private async void CopyTitle(string title)
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(title);
+        }
+        catch (Exception) { if (_observed != null) AppServices.Current.Log.Warn("Clipboard unavailable"); }
+    }
+
+    private void OnSuggestion(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox { SelectedItem: string query } || DataContext is not OnlineFeedViewModel vm) return;
+        vm.Query = query;
+        vm.DismissSuggestions();
+        FocusSearch();
+    }
+
+    private void OnPickTag(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: TagLookupItem tag }) _observed?.PickTagCommand.Execute(tag);
+    }
+
+    private void OnSearchCardTag(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: TagLookupItem tag }) _observed?.SearchCardTagCommand.Execute(tag);
+    }
+
+    private void OnDeleteHistory(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string text }) _observed?.DeleteHistoryCommand.Execute(text);
     }
 
     private void UpdateListPosition()
@@ -50,6 +96,14 @@ public partial class OnlineFeedPage : UserControl
 
     private void OnListingChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(OnlineFeedViewModel.ItemHeight) && _observed != null &&
+            FeedCards.Layout is Avalonia.Layout.UniformGridLayout layout)
+        {
+            layout.MinItemWidth = _observed.ItemWidth;
+            layout.MinItemHeight = _observed.ItemHeight;
+        }
+        if (e.PropertyName is nameof(OnlineFeedViewModel.ShowDisplay) or nameof(OnlineFeedViewModel.CardTagTitle))
+            Dispatcher.UIThread.Post(() => FeedHeader.ScrollToEnd(), DispatcherPriority.Loaded);
         if (e.PropertyName == nameof(OnlineFeedViewModel.ListRevision)) UpdateListPosition();
         if (e.PropertyName is nameof(OnlineFeedViewModel.CanAutoLoadMore) or nameof(OnlineFeedViewModel.ListRevision)) QueueLoadCheck();
     }

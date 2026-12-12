@@ -389,6 +389,11 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
                 .ConfigureAwait(true);
 
             ApplyDetails(details);
+            if (!_disposed && _services.Settings.Online.RememberVisits)
+            {
+                _services.Progress.RecordVisit(details.Gid.ToString());
+                _services.TrySaveProgress(out _);
+            }
 
             int slot = -1;
             if (IsSignedIn && details.IsFavorited)

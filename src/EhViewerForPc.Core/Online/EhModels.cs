@@ -106,6 +106,7 @@ public sealed class EhTag
 
 public sealed class EhGallerySummary
 {
+    public string JapaneseTitle { get; set; } = string.Empty;
     public long Gid { get; init; }
     public string Token { get; init; } = string.Empty;
     public EhSite? Site { get; init; }
@@ -418,7 +419,7 @@ public sealed class EhTorrentList
 [Flags]
 public enum CommentStyle { None = 0, Bold = 1, Italic = 2, Underline = 4, Strike = 8 }
 
-public sealed record EhCommentPart(string Text, Uri? Link = null, CommentStyle Style = CommentStyle.None);
+public sealed record EhCommentPart(string Text, Uri? Link = null, CommentStyle Style = CommentStyle.None, Uri? Image = null);
 
 /// <summary>One comment on the detail page.</summary>
 public sealed class EhComment

@@ -6,19 +6,21 @@ namespace EhViewerForPc.Core.Online;
 
 public sealed partial class EhClient
 {
-    /// <summary>仅为启用的过滤条件补齐列表缺失字段，在列表发布到界面前完成。</summary>
-    public async Task<int> FillFilterMetadataAsync(EhGalleryListPage page, IReadOnlyList<FilterRule> filters, CancellationToken token)
+    /// <summary>按当前过滤、标题偏好或标签菜单的需要补齐字段。</summary>
+    public async Task<int> FillFilterMetadataAsync(EhGalleryListPage page, IReadOnlyList<FilterRule> filters, CancellationToken token,
+        bool japanese = false, bool requireTags = false)
     {
-        bool tags = false, uploader = false;
+        bool tags = requireTags, uploader = false;
         foreach (var rule in filters)
         {
             if (!rule.Enabled || string.IsNullOrWhiteSpace(rule.Text)) continue;
             tags |= rule.Target == FilterTarget.Tag;
             uploader |= rule.Target == FilterTarget.Uploader;
         }
-        if (!tags && !uploader) return 0;
+        if (!tags && !uploader && !japanese) return 0;
 
-        var missing = page.Items.Where(g => (tags && g.Tags.Count == 0) || (uploader && g.Uploader.Length == 0)).ToArray();
+        var missing = page.Items.Where(g => (tags && g.Tags.Count == 0) || (uploader && g.Uploader.Length == 0) ||
+            (japanese && g.JapaneseTitle.Length == 0)).ToArray();
         int remaining = missing.Length;
         foreach (var batch in missing.Chunk(25))
         {
@@ -46,7 +48,9 @@ public sealed partial class EhClient
                     if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("gid", out var id) ||
                         id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out long gid) ||
                         !pending.Remove(gid, out var item)) continue;
-                    if (tags && item.Tags.Count == 0 && row.TryGetProperty("tags", out var list) && list.ValueKind == JsonValueKind.Array)
+                    if (row.TryGetProperty("title_jpn", out var title) && title.ValueKind == JsonValueKind.String)
+                        item.JapaneseTitle = System.Net.WebUtility.HtmlDecode(title.GetString()) ?? "";
+                    if (item.Tags.Count == 0 && row.TryGetProperty("tags", out var list) && list.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var entry in list.EnumerateArray())
                             if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { Length: > 0 } tag) item.Tags.Add(tag);

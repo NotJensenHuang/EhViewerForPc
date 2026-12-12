@@ -210,6 +210,11 @@ public static class UiAuditService
             string variant = themeName + "-" + sizeName;
             SeedFeed(shell.Online); shell.Navigate("online"); await Task.Delay(250);
             await Capture("online", variant);
+            shell.Online.DetailRows = true;
+            shell.Online.ShowDisplay = true;
+            await Capture("online-display", variant);
+            shell.Online.DetailRows = false;
+            shell.Online.ShowDisplay = false;
             shell.Online.ShowAdvanced = true; await Capture("online-advanced", variant); shell.Online.ShowAdvanced = false;
             SeedFeed(shell.Favorites); shell.Navigate("favorites"); await Task.Delay(250); await Capture("favorites", variant);
             shell.Favorites.ToggleSelectionCommand.Execute(null);

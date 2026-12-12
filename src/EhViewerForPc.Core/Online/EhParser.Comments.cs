@@ -51,9 +51,10 @@ public static partial class EhParser
                     break;
                 case "img":
                     // 不因查看评论自动请求第三方图片。保留图片外层链接和替代文本。
-                    link ??= WebLink(origin, node.GetAttribute("src"));
+                    var source = WebLink(origin, node.GetAttribute("src"));
+                    link ??= source;
                     string alt = node.GetAttribute("alt");
-                    parts.Add(new(alt.Length > 0 ? alt : link?.AbsoluteUri ?? "▧", link, style));
+                    parts.Add(new(alt.Length > 0 ? alt : link?.AbsoluteUri ?? "▧", link, style, source));
                     return;
                 case "strong": case "b": style |= CommentStyle.Bold; break;
                 case "em": case "i": style |= CommentStyle.Italic; break;

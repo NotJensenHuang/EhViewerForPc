@@ -67,6 +67,7 @@ public sealed partial class GalleryDetailsViewModel : ObservableObject
             Tags.Add(new TagChip
             {
                 Term = term, Display = label, NamespaceLabel = ns,
+                Definition = _services.TagTranslation.Database?.Definitions.GetValueOrDefault(term) ?? "",
                 Command = new RelayCommand(() => _search(term)),
                 ManageCommand = ManageTag == null ? null : new RelayCommand(() => ManageTag(term)),
                 HideCommand = HideTag == null ? null : new RelayCommand(() => HideTag(term)),

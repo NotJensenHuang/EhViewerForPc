@@ -142,6 +142,7 @@ Online browsing is available on first launch. To use the local library, point "L
 | Reader | Single / vertical / horizontal modes, animation, progress, online page source | On-demand pagination, placeholder backfill, shared progress key, image memory budget |
 | Manga Translation | Japanese-to-Simplified-Chinese manual and automatic translation and region review | Local models try GPU first. The affected model falls back to CPU on a GPU failure |
 | Downloads | Queue, resume, concurrency and throttling, directory relocation | Persisted state, atomic writes, migration journal and rollback |
+| List options | Detail or thumbnail layout, title priority, page counts, progress, startup tab, jump and random actions | Suggestions and multi-tag search with a single-step undo. Optional clipboard prompts, visit history and daily tag updates |
 | Manage tasks | Batch selection, groups, search, filters, sorting, drag to reorder, paging and random reading | Optional reverse start order, paging, page timeout and save while reading. Recovery scans old folders read-only. Review copies individually before removal. |
 | Online Browsing | Search, subscriptions, rankings, bookmarks, details, rating and archives | In-house tolerant HTML parser, fixed-structure fixture tests, cookie session |
 | Image Search | Indexing, cropped queries, matched-page location | Managed C# backend, SkiaSharp / SQLite, separate windowless host |

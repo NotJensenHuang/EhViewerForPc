@@ -29,8 +29,8 @@ public static class EhRankingParser
             var lists = new List<EhRankingPeriod>();
             for (int period = 0; period < cards.Length; period++)
             {
-                var entries = cards[period].DescendantsByClass("tun").Select(n => n.FirstDescendant("a"))
-                    .Where(a => a is not null).Select((a, rank) => new EhRankingEntry($"{rank + 1}. {a!.InnerText}", EhUrls.Absolute(EhSite.EHentai, a.GetAttribute("href"))))
+                var entries = cards[period].DescendantsByClass("tun").Select(n => n.FirstDescendant("a") ?? n)
+                    .Where(n => !string.IsNullOrWhiteSpace(n.InnerText)).Select((a, rank) => new EhRankingEntry($"{rank + 1}. {a.InnerText}", EhUrls.Absolute(EhSite.EHentai, a.GetAttribute("href"))))
                     .Take(10).ToArray();
                 lists.Add(new(periods[period], indices[period], entries, kind == 0));
             }

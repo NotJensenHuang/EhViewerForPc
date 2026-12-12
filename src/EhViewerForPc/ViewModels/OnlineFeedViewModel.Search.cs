@@ -109,6 +109,7 @@ public sealed partial class OnlineFeedViewModel
     /// <summary>Opens a saved list state directly, including popular, subscription and ranking modes.</summary>
     public Task OpenBookmarkAsync(SavedSearchEntry entry)
     {
+        ClearLayers();
         _linkedSite = null;
         _imageResults = false; _searchRequest = entry.ToRequest(); RestoreFeedTab(_searchRequest.Mode); ApplyRequest(_searchRequest);
         ShowAdvanced = false;
@@ -124,15 +125,17 @@ public sealed partial class OnlineFeedViewModel
         TagMatches.Clear(); string keyword = TagKeyword.Trim();
         var database = _services.TagTranslation.Database;
         if (database is null) { TagStatus = "尚未下载标签库，可点击“更新标签库”。"; return; }
-        foreach (var pair in database.Tags.Where(p => keyword.Length > 0 &&
+        foreach (var pair in database.Tags.Where(p => (keyword.Length > 0 || TagGroup != "全部") &&
+            (TagGroup == "全部" || p.Key.StartsWith(TagGroup + ":", StringComparison.OrdinalIgnoreCase)) &&
             (p.Key.Contains(keyword, StringComparison.OrdinalIgnoreCase) || p.Value.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(p => p.Key, StringComparer.Ordinal).Take(100)) TagMatches.Add(new(pair.Key, pair.Value));
-        TagStatus = keyword.Length == 0 ? $"已有 {database.Count:N0} 条标签，输入英文或中文后检索。" : $"找到 {TagMatches.Count} 项（最多显示 100 项）";
+        TagStatus = keyword.Length == 0 && TagGroup == "全部" ? $"已有 {database.Count:N0} 条标签，输入关键词或选择分组。" : $"找到 {TagMatches.Count} 项（最多显示 100 项）";
     }
     [RelayCommand] private async Task UpdateTagDatabaseAsync()
     {
         TagStatus = "正在更新标签库…";
-        await _services.TagTranslation.UpdateAsync(null, CancellationToken.None);
+        await _services.TagTranslation.UpdateAsync(null, _displayLifetime.Token);
+        if (_disposed) return;
         _services.TrySaveSettings(out _); LookupTags();
     }
     [RelayCommand] private void InsertTag(TagLookupItem? item)
@@ -223,7 +226,10 @@ public sealed partial class OnlineFeedViewModel
     /// <summary>Cancels pending network operations and releases query image bytes.</summary>
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
+        _displayLifetime.Cancel();
+        _displayLifetime.Dispose();
         _requestGeneration++;
         _imageLoad?.Cancel();
         _batchCancellation?.Cancel();

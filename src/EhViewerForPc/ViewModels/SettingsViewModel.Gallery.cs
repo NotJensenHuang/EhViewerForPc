@@ -6,14 +6,14 @@ namespace EhViewerForPc.ViewModels;
 
 public sealed partial class SettingsViewModel
 {
-    internal bool AddHiddenTag(string term)
+    internal bool AddHiddenTag(string term, FilterTarget target = FilterTarget.Tag)
     {
         if (string.IsNullOrWhiteSpace(term)) return false;
         var rules = _services.Settings.Online.Filters;
-        if (rules.Any(rule => rule.Target == FilterTarget.Tag && !rule.Include && rule.Enabled &&
+        if (rules.Any(rule => rule.Target == target && !rule.Include && rule.Enabled &&
             string.Equals(rule.Text, term, StringComparison.OrdinalIgnoreCase))) return false;
 
-        var rule = new FilterRule { Text = term };
+        var rule = new FilterRule { Text = term, Target = target };
         rules.Add(rule);
         Filters.Add(new FilterRuleViewModel(rule.Clone()));
         OnPropertyChanged(nameof(HasFilters));

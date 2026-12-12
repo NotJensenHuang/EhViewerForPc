@@ -1,5 +1,12 @@
 # 变更记录
 
+## 2026-12-12 在线列表偏好、标签组合、访问历史与新版下载
+
+- `OnlineFeedViewModel.Display.cs`、`OnlineFeedPage.axaml`、`OnlineCardTemplates.axaml` 增加列表与启动偏好、日期与页码跳转、随机、输入联想、标签多选及叠加、卡片收藏、复制和副本核对。
+- `EhRankings.cs`、`EhClient.FilterMetadata.cs`、`EhTagTranslation.cs` 支持缺链接的榜单名称、日文标题和标签定义。
+- `MainWindow.axaml.cs`、`OnlineGalleryViewModel.Actions.cs`、`OnlineSupport.cs` 增加前台链接提示、另下新版、过滤上传者和手动查看站点评论图片。
+- `ReadingProgress.cs`、`SettingsStore.cs`、`HistoryViewModel.cs` 支持按需记录详情访问，清空历史仍保留进度与收藏。
+
 ## 2026-12-12 下载任务管理、旧目录恢复与阅读时保存
 
 - `DownloadManager.Management.cs`、`DownloadsViewModel.Management.cs`、`DownloadsPage.axaml` 增加分组、批量操作、条件筛选、分页、排序、拖动、随机阅读、进度重置、旧目录恢复和副本核对。

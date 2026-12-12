@@ -49,9 +49,24 @@ public sealed partial class OnlineFeedViewModel
     [RelayCommand]
     private void RandomFavorite()
     {
-        if (_disposed || !IsFavorites || Selecting || IsBusy) return;
+        if (_disposed || Selecting || IsBusy) return;
         if (Items.Count == 0) { StatusText = "当前列表没有可供随机选择的作品"; return; }
         _host.OpenGallery(Items[Random.Shared.Next(Items.Count)].Summary);
+    }
+
+    [RelayCommand]
+    private async Task RandomAcrossPagesAsync()
+    {
+        if (_disposed || !IsCloudFavorites || Selecting || IsBusy) return;
+        // 沿站点提供的下一页链接扩充候选，避免伪造游标或无界遍历。
+        var revision = ListRevision;
+        for (int i = 0; i < 4 && HasMore; i++)
+        {
+            int before = _urlIndex;
+            await LoadAsync(false);
+            if (_disposed || revision != ListRevision || Selecting || IsBusy || _urlIndex == before) return;
+        }
+        RandomFavorite();
     }
 
     [RelayCommand]

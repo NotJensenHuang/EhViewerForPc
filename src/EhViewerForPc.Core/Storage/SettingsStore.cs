@@ -190,6 +190,17 @@ public sealed class ProgressStore
         lock (_gate) return _entries.ToDictionary(p => p.Key, p => p.Value.Clone(), StringComparer.OrdinalIgnoreCase);
     }
 
+    public void RecordVisit(string workId)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(workId, out var progress)) _entries[workId] = progress = new();
+            progress.LastVisitUtc = DateTime.UtcNow;
+            progress.HiddenFromHistory = false;
+            _dirty = true;
+        }
+    }
+
     public void HideFromHistory(string workId)
     {
         lock (_gate)
@@ -204,7 +215,7 @@ public sealed class ProgressStore
         {
             foreach (var progress in _entries.Values)
             {
-                if (progress.HiddenFromHistory || progress.LastReadUtc == default || progress.LastReadUtc > cutoffUtc) continue;
+                if (progress.HiddenFromHistory || progress.HistoryUtc == default || progress.HistoryUtc > cutoffUtc) continue;
                 progress.HiddenFromHistory = true;
                 _dirty = true;
             }
