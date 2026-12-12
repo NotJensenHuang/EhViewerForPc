@@ -108,6 +108,68 @@ public sealed partial class TorrentViewModel : ObservableObject
     private async Task RefreshAsync() => await InitializeAsync();
 
     public void SetStatus(string message) => StatusText = message;
+    [ObservableProperty] private bool _saving;
+    [ObservableProperty] private string _lastSaved = "";
+    [ObservableProperty] private bool _canRetry;
+    private (TorrentItemViewModel Item, string Path)? _lastAttempt;
+
+    [RelayCommand]
+    private async Task RetrySaveAsync()
+    {
+        if (CanRetry && _lastAttempt is { } attempt) await SaveTorrentAsync(attempt.Item, attempt.Path);
+    }
+
+    [RelayCommand]
+    private void LocateTorrent()
+    {
+        if (LastSaved.Length == 0) return;
+        try { PlatformLauncher.RevealFile(LastSaved); }
+        catch (Exception error) { StatusText = error.Message; }
+    }
+
+    public async Task SaveTorrentAsync(TorrentItemViewModel item, string path)
+    {
+        if (Saving) return;
+        Saving = true;
+        CanRetry = false;
+        _lastAttempt = (item, path);
+        LastSaved = "";
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".part";
+        bool created = false;
+        try
+        {
+            if (File.Exists(path))
+            {
+                LastSaved = path;
+                StatusText = "文件已存在，未覆盖。可定位文件或重新选择名称。";
+                return;
+            }
+            var bytes = await DownloadAsync(item);
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                created = true;
+                await output.WriteAsync(bytes);
+            }
+            File.Move(temporary, path);
+            created = false;
+            LastSaved = path;
+            StatusText = "种子已保存到 " + path;
+        }
+        catch (Exception error)
+        {
+            CanRetry = true;
+            StatusText = "保存失败：" + error.Message;
+        }
+        finally
+        {
+            Saving = false;
+            if (created)
+            {
+                try { File.Delete(temporary); }
+                catch (Exception e) { _services.Log.Warn("清理种子临时文件失败", e); }
+            }
+        }
+    }
 
     public async Task<byte[]> DownloadAsync(TorrentItemViewModel item)
     {

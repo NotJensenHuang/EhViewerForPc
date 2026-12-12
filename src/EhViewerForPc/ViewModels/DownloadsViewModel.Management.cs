@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EhViewerForPc.Core.Download;
 using EhViewerForPc.Core.Models;
+using EhViewerForPc.Core.Format;
 using EhViewerForPc.Core.Online;
 using EhViewerForPc.Core.Storage;
 
@@ -73,6 +74,33 @@ public sealed partial class DownloadsViewModel
     }
 
     private readonly HashSet<DownloadTask> _markedTasks = [];
+    private CancellationTokenSource? _importStop;
+    [ObservableProperty] private bool _importingComic;
+    [ObservableProperty] private string _importStatus = "";
+    [RelayCommand] private void CancelImport() => _importStop?.Cancel();
+
+    public async Task ImportComicAsync(string path)
+    {
+        if (_disposed || ImportingComic || !QueueEnabled) return;
+        ImportingComic = true;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _importStop = stop;
+        ImportStatus = "正在复制页面并检查文件…";
+        try
+        {
+            var task = await _services.Downloads.ImportComicAsync(path, null, stop.Token);
+            if (_disposed) return;
+            ImportStatus = $"已导入 {task.PageCount} 页 · {task.DisplayTitle}";
+            await OpenManagedTaskAsync(task);
+        }
+        catch (OperationCanceledException) { if (!_disposed) ImportStatus = "已取消导入"; }
+        catch (Exception error) { if (!_disposed) ImportStatus = "无法导入：" + error.Message; }
+        finally
+        {
+            _importStop = null;
+            if (!_disposed) ImportingComic = false;
+        }
+    }
     private List<QueueRow> _matches = [];
     private int _offset;
     private DownloadTask[]? _confirmedTasks;
@@ -375,8 +403,9 @@ public sealed partial class DownloadsViewModel
         if (action == "Remove") await RunQueueAsync(() => _services.Downloads.EditQueue(tasks, QueueEdit.Remove));
         if (action == "ResetAll")
         {
-            var ids = tasks.Select(t => t.Gid).Concat(_services.Downloads.Archive.Select(t => t.Gid)).Where(id => id > 0).ToHashSet();
-            foreach (long gid in ids) _services.Progress.ResetReading(gid.ToString());
+            static string WorkId(long gid, string path) => gid > 0 ? gid.ToString() : "dir@" + StableIdFactory.PathHash(path);
+            var ids = tasks.Select(t => WorkId(t.Gid, t.FolderPath)).Concat(_services.Downloads.Archive.Select(t => WorkId(t.Gid, t.FolderPath))).ToHashSet();
+            foreach (string id in ids) _services.Progress.ResetReading(id);
             _services.TrySaveProgress(out _);
             _library.RefreshAllProgress();
             QueueResult = $"已重置 {ids.Count} 部作品的阅读进度";

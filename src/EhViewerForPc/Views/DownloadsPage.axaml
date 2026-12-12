@@ -16,9 +16,13 @@
         <Button Content="全部暂停" Command="{Binding PauseAllCommand}" IsVisible="{Binding !Managing}" />
         <Button Content="清除已完成" Command="{Binding ClearFinishedCommand}" IsVisible="{Binding !Managing}" />
         <Button Content="打开目录" Command="{Binding OpenRootCommand}" IsVisible="{Binding !Managing}" />
+        <Button Content="导入压缩包并阅读" Click="OnImportBook" IsEnabled="{Binding !ImportingComic}" IsVisible="{Binding !Managing}" ToolTip.Tip="复制到下载目录后打开，支持 ZIP、CBZ、RAR、CBR" />
+        <Button Content="复制图片目录并阅读" Click="OnImportFolder" IsEnabled="{Binding !ImportingComic}" IsVisible="{Binding !Managing}" />
+        <Button Content="取消导入" Command="{Binding CancelImportCommand}" IsVisible="{Binding ImportingComic}" />
         <Button Content="分组与选项" Command="{Binding ToggleQueueOptionsCommand}" IsVisible="{Binding Managing}" />
         <TextBlock Text="{Binding QueueCount}" IsVisible="{Binding Managing}" VerticalAlignment="Center" />
       </WrapPanel>
+      <SelectableTextBlock Text="{Binding ImportStatus}" TextWrapping="Wrap" MaxLines="3" IsVisible="{Binding !!ImportStatus.Length}" />
     </StackPanel>
 
     <Grid Grid.Row="1" RowDefinitions="Auto,*" Margin="24,0,24,8" IsVisible="{Binding Managing}">

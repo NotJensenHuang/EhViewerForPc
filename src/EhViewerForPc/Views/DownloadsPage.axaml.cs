@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using Avalonia.Interactivity;
 using EhViewerForPc.ViewModels;
@@ -9,6 +10,26 @@ namespace EhViewerForPc.Views;
 public partial class DownloadsPage : UserControl
 {
     private QueueRow? _dragged;
+
+    private async void OnImportBook(object? sender, RoutedEventArgs e) => await PickComicAsync(false);
+    private async void OnImportFolder(object? sender, RoutedEventArgs e) => await PickComicAsync(true);
+
+    private async Task PickComicAsync(bool folder)
+    {
+        if (DataContext is not DownloadsViewModel vm || TopLevel.GetTopLevel(this)?.StorageProvider is not { } provider) return;
+        try
+        {
+            using IStorageItem? item = folder
+                ? (await provider.OpenFolderPickerAsync(new() { Title = "复制目录内的图片到下载目录并阅读" })).FirstOrDefault()
+                : (await provider.OpenFilePickerAsync(new()
+                {
+                    Title = "解压到下载目录并阅读",
+                    FileTypeFilter = [new FilePickerFileType("漫画压缩包") { Patterns = ["*.zip", "*.cbz", "*.rar", "*.cbr"] }],
+                })).FirstOrDefault();
+            if (item?.TryGetLocalPath() is { } path) await vm.ImportComicAsync(path);
+        }
+        catch (Exception error) { vm.ImportStatus = error.Message; }
+    }
 
     private void OnQueueKeyDown(object? sender, KeyEventArgs e)
     {

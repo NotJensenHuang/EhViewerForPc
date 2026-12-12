@@ -1288,8 +1288,11 @@ public sealed partial class DownloadManager : IDisposable
 
         // Workers own their cancellation sources until they have released all I/O.
         Task[] pending;
-        lock (_gate) pending = _running.Values.Select(writer => writer.Work).Concat(_pageRetries.Values.Select(p => p.Work)).Concat(_localDeletes.Values.Select(d => d.Task)).Append(_repairProgressTask).ToArray();
-        try { Task.WhenAll(pending).GetAwaiter().GetResult(); } catch (OperationCanceledException) { }
+        lock (_gate) pending = _running.Values.Select(writer => writer.Work).Concat(_pageRetries.Values.Select(p => p.Work))
+            .Concat(_localDeletes.Values.Select(d => d.Task)).Concat(_imports).Append(_repairProgressTask).ToArray();
+        try { Task.WhenAll(pending).GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _log?.Invoke("退出时后台写入未完成：" + ex.Message); }
         finally
         {
             _repairProgressStop.Dispose();

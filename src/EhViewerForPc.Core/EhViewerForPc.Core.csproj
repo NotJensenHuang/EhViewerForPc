@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="SharpCompress" />
     <EmbeddedResource Include="Online/EhBookmarkSchema.sql" />
   </ItemGroup>
 </Project>

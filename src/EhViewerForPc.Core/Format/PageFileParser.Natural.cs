@@ -35,6 +35,8 @@ public static partial class PageFileParser
         };
     }
 
+    internal static IComparer<string> FileOrder => NaturalNameComparer.Instance;
+
     private sealed class NaturalNameComparer : IComparer<string>
     {
         internal static readonly NaturalNameComparer Instance = new();

@@ -31,19 +31,19 @@ public partial class TorrentPage : DocumentPage
 
         try
         {
-            IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            using IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "保存种子",
                 SuggestedFileName = TorrentViewModel.SuggestFileName(item),
                 DefaultExtension = "torrent",
+                ShowOverwritePrompt = false,
                 FileTypeChoices = [new FilePickerFileType("BitTorrent") { Patterns = ["*.torrent"] }],
             });
 
             if (file is null) return;
 
-            byte[] bytes = await _viewModel.DownloadAsync(item);
-            await using Stream stream = await file.OpenWriteAsync();
-            await stream.WriteAsync(bytes);
+            string path = file.TryGetLocalPath() ?? throw new IOException("请选择本地文件");
+            await _viewModel.SaveTorrentAsync(item, path);
         }
         catch (Exception ex)
         {

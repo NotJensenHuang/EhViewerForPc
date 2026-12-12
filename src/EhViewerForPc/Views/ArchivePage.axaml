@@ -48,6 +48,8 @@
               <SelectableTextBlock Text="{Binding Destination}" Classes="caption" TextWrapping="Wrap" />
             </StackPanel>
 
+            <CheckBox Content="普通下载完成后解压并加入下载列表，保留 ZIP" IsChecked="{Binding ImportAfterSave}" IsEnabled="{Binding !IsWorking}" />
+            <Button Content="解压已保存的归档" Command="{Binding ImportSavedCommand}" IsVisible="{Binding !!SavedArchive.Length}" IsEnabled="{Binding !IsWorking}" />
             <StackPanel Spacing="6" IsVisible="{Binding Confirming}">
               <SelectableTextBlock Text="确认提交所选归档？站点可能立即扣除 GP 或 Credits。" TextWrapping="Wrap" />
               <WrapPanel Classes="actions">

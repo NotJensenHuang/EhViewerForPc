@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-12 压缩包与图片目录导入、种子保存状态
+
+- `ComicImport.cs`、`DownloadManager.Import.cs`、`Directory.Packages.props` 加入 SharpCompress，按流读取压缩包并限制大小、文件数和路径，独立目录完成后登记队列。
+- `DownloadsPage.axaml`、`ArchiveViewModel.cs`、`DownloadReader.cs` 接入本地导入并阅读和普通归档自动导入，保留源文件和独立进度。
+- `TorrentViewModel.cs`、`TorrentPage.axaml` 对已有文件提示、失败重试和资源管理器定位进行分流。
+
 ## 2026-12-12 阅读选项、预读与快速保存
 
 - `ReaderViewModel.Options.cs`、`ReaderPage.Playback.cs` 增加定时翻页、前台常亮、时钟电量和页间距。

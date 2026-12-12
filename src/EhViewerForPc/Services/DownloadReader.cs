@@ -37,7 +37,7 @@ public static class DownloadReader
         return new GalleryInfo
         {
             StableId = "dl-" + StableIdFactory.PathHash(task.FolderPath),
-            WorkId = task.Gid.ToString(CultureInfo.InvariantCulture),
+            WorkId = task.Gid > 0 ? task.Gid.ToString(CultureInfo.InvariantCulture) : "dir@" + StableIdFactory.PathHash(task.FolderPath),
             Gid = task.Gid > 0 ? task.Gid : null,
             Token = task.Token,
             Title = task.DisplayTitle,

@@ -39,6 +39,30 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
     private double _progress;
     private string _progressText = string.Empty;
     private string? _savedFolder;
+    [ObservableProperty] private bool _importAfterSave;
+    [ObservableProperty] private string _savedArchive = "";
+
+    [RelayCommand]
+    private async Task ImportSavedAsync()
+    {
+        if (IsWorking || _lifetime.IsCancellationRequested || SavedArchive.Length == 0) return;
+        IsWorking = true;
+        try { await ImportSavedCoreAsync(); }
+        finally { IsWorking = false; }
+    }
+
+    private async Task ImportSavedCoreAsync()
+    {
+        StatusText = "正在解压并登记到下载列表…";
+        try
+        {
+            var task = await _services.Downloads.ImportComicAsync(SavedArchive, _details, _lifetime.Token);
+            SavedArchive = "";
+            StatusText = $"已导入 {task.PageCount} 页，保留原 ZIP";
+        }
+        catch (OperationCanceledException) { StatusText = "已取消导入，保留原 ZIP"; }
+        catch (Exception error) { StatusText = "已保存 ZIP，导入失败：" + error.Message; }
+    }
 
     public ArchiveViewModel(AppServices services, IOnlineHost host, EhGalleryDetails details)
     {
@@ -321,6 +345,8 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
             DetailText = $"大小 {(info.Length / 1024d / 1024d):F1} MB";
             Progress = 100;
             ProgressText = "完成";
+            SavedArchive = unique;
+            if (ImportAfterSave) await ImportSavedCoreAsync();
         }
         catch (OperationCanceledException) { StatusText = "下载已取消或超时"; }
         catch (Exception ex) when (ex is EhException or IOException or HttpRequestException or UnauthorizedAccessException)

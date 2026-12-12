@@ -19,6 +19,8 @@
         </StackPanel>
         <WrapPanel Grid.Column="1" Orientation="Horizontal" Classes="actions" VerticalAlignment="Center">
           <Button Content="刷新" Command="{Binding RefreshCommand}" />
+          <Button Content="重试保存" Command="{Binding RetrySaveCommand}" IsVisible="{Binding CanRetry}" />
+          <Button Content="定位种子" Command="{Binding LocateTorrentCommand}" IsVisible="{Binding !!LastSaved.Length}" />
           <Button Content="关闭" Click="OnClose" />
         </WrapPanel>
       </controls:AdaptiveGrid>

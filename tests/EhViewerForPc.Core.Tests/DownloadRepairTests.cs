@@ -1,4 +1,5 @@
 using System.Net;
+using System.IO.Compression;
 using EhViewerForPc.Core.Download;
 using EhViewerForPc.Core.Format;
 using EhViewerForPc.Core.Imaging;
@@ -542,6 +543,72 @@ public sealed class DownloadRepairTests : IDisposable
         Assert.Equal(DownloadState.Paused, task.State);
         Assert.Equal(header, File.ReadAllText(Path.Combine(Folder, ".ehviewer")));
         Assert.Equal(Png, File.ReadAllBytes(Path.Combine(Folder, "00000001.png")));
+    }
+
+    [Fact]
+    public async Task ComicImportsReadOnlyCopiesAndRegistersSeparateTasks()
+    {
+        var settings = Settings();
+        using var client = new EhClient(settings);
+        using var manager = new DownloadManager(Paths, settings, client);
+        string book = Path.Combine(Source, "book.cbz");
+        using (var zip = ZipFile.Open(book, ZipArchiveMode.Create))
+        {
+            foreach (string name in new[] { "chapter/page10.png", "chapter/page2.png" })
+            {
+                using var stream = zip.CreateEntry(name).Open();
+                stream.Write(Png);
+            }
+        }
+        var bytes = File.ReadAllBytes(book);
+        var task = await manager.ImportComicAsync(book, new() { Gid = 53, Token = "0123456789", Title = "Book" }, default);
+        Assert.Equal(2, task.PageCount);
+        Assert.True(task.Imported && task.IsFinished);
+        Assert.Equal(Png, File.ReadAllBytes(Path.Combine(task.FolderPath, "00000002.png")));
+        Assert.Contains("0123456789", File.ReadAllText(Path.Combine(task.FolderPath, ".ehviewer")));
+        Assert.Equal(bytes, File.ReadAllBytes(book));
+        var folder = await manager.ImportComicAsync(Folder, null, default);
+        Assert.NotEqual(task.Id, folder.Id);
+        Assert.Equal("original metadata", File.ReadAllText(Path.Combine(Folder, ".ehviewer")));
+        Assert.Equal(2, manager.Archive.Count);
+    }
+
+    [Theory]
+    [InlineData(".cbr")]
+    [InlineData(".rar")]
+    public async Task ReadsStoredRarImage(string extension)
+    {
+        // RAR 4 的单文件存储样本，内容为本测试类的 1 × 1 PNG。
+        const string archive = "UmFyIRoHAM+QcwAADQAAAAAAAAAijHQAgCUARgAAAEYAAAACpgCGQAAAQVUUMAUAIAAAADEucG5niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJgggSwewAABwA=";
+        string file = Path.Combine(Source, "tiny" + extension);
+        File.WriteAllBytes(file, Convert.FromBase64String(archive));
+        var settings = Settings();
+        using var client = new EhClient(settings);
+        using var manager = new DownloadManager(Paths, settings, client);
+        var task = await manager.ImportComicAsync(file, null, default);
+        Assert.Equal(Png, File.ReadAllBytes(Path.Combine(task.FolderPath, "00000001.png")));
+        Assert.Equal(archive, Convert.ToBase64String(File.ReadAllBytes(file)));
+    }
+
+    [Theory]
+    [InlineData("../escape.png")]
+    [InlineData("C:/escape.png")]
+    [InlineData("corrupt.png")]
+    public async Task InvalidComicCannotPublishAnyPartOfAnImport(string badName)
+    {
+        var settings = Settings();
+        using var client = new EhClient(settings);
+        using var manager = new DownloadManager(Paths, settings, client);
+        string book = Path.Combine(Source, "bad.zip");
+        using (var zip = ZipFile.Open(book, ZipArchiveMode.Create))
+        {
+            using (var stream = zip.CreateEntry("ok.png").Open()) stream.Write(Png);
+            using var invalid = zip.CreateEntry(badName).Open();
+            invalid.Write(badName == "corrupt.png" ? [0, 1, 2] : Png);
+        }
+        await Assert.ThrowsAsync<InvalidDataException>(() => manager.ImportComicAsync(book, null, default));
+        Assert.Empty(manager.Tasks);
+        Assert.Empty(Directory.GetFileSystemEntries(manager.RootPath));
     }
 
     private AppSettings Settings()
