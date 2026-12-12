@@ -41,6 +41,35 @@ public sealed class WorkCatalog
         _writes.Schedule("works", Save);
     }
 
+    public void CopyGalleryTags(Dictionary<long, string[]> destination)
+    {
+        lock (_gate)
+        {
+            foreach (var work in _works.Values)
+                if (work.Gid is > 0 && work.Metadata?.Tags is { Length: > 0 } tags)
+                    destination[work.Gid.Value] = (string[])tags.Clone();
+        }
+    }
+
+    public void FillMissingTags(IReadOnlyDictionary<long, string[]> incoming)
+    {
+        bool changed = false;
+        lock (_gate)
+        {
+            foreach (var (gid, tags) in incoming)
+            {
+                var id = gid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!_works.TryGetValue(id, out var work))
+                    _works[id] = work = new WorkRecord { WorkId = id, Gid = gid };
+                work.Metadata ??= new GalleryMetadata();
+                if (work.Metadata.Tags.Length > 0) continue;
+                work.Metadata.Tags = (string[])tags.Clone();
+                changed = true;
+            }
+        }
+        if (changed) _writes.Schedule("works", Save);
+    }
+
     public void Upsert(WorkRecord work)
     {
         bool languageChanged;

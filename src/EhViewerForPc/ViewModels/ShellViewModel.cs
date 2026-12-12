@@ -95,6 +95,7 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         Downloads = new DownloadsViewModel(services, Library);
         Settings = new SettingsViewModel(services);
         Settings.RefreshDownloadPathsRequested += Downloads.RefreshLocalPaths;
+        Settings.BackupMerged += RefreshAfterBackup;
         Downloads.DefaultLabelChanged += (oldName, newName) =>
         {
             if (Settings.DefaultDownloadLabel.Equals(oldName, StringComparison.OrdinalIgnoreCase))
@@ -555,6 +556,16 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         History.Reload();
     }
 
+    private void RefreshAfterBackup()
+    {
+        Bookmarks.Reload();
+        Online.RefreshBookmarks();
+        Online.RefreshProgress();
+        Favorites.RefreshProgress();
+        History.Reload();
+        Library.ApplyFilter();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -570,6 +581,7 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         History.Dispose();
         Library.Dispose();
         Settings.RefreshDownloadPathsRequested -= Downloads.RefreshLocalPaths;
+        Settings.BackupMerged -= RefreshAfterBackup;
         Settings.Dispose();
         MangaTranslationSettings.Dispose();
         Online.Dispose(); Favorites.Dispose();

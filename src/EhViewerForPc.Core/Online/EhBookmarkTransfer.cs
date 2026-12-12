@@ -45,6 +45,11 @@ public static class EhBookmarkTransfer
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;";
         command.ExecuteNonQuery();
+        return ReadSearches(command);
+    }
+
+    internal static List<SavedSearchEntry> ReadSearches(SqliteCommand command)
+    {
         command.CommandText = "SELECT type FROM sqlite_master WHERE name='QUICK_SEARCH' COLLATE NOCASE";
         if (command.ExecuteScalar() as string != "table") throw new InvalidDataException("备份中没有 QUICK_SEARCH 表。");
         command.CommandText = "PRAGMA table_info(QUICK_SEARCH)";
@@ -68,7 +73,10 @@ public static class EhBookmarkTransfer
     }
 
     /// <summary>Writes an Android-importable backup with empty non-bookmark tables, replacing the destination atomically.</summary>
-    public static void WriteDatabase(string path, IReadOnlyList<SavedSearchEntry> entries)
+    public static void WriteDatabase(string path, IReadOnlyList<SavedSearchEntry> entries) =>
+        WriteDatabase(path, entries, null);
+
+    internal static void WriteDatabase(string path, IReadOnlyList<SavedSearchEntry> entries, Action<SqliteCommand>? writeOtherTables)
     {
         if (entries.Count > MaxEntries) throw new InvalidDataException("书签数量超过上限。");
         string temporary = Path.GetFullPath(path) + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -104,9 +112,10 @@ public static class EhBookmarkTransfer
                     command.Parameters.AddWithValue("$toplist", request.ToplistIndex);
                     command.ExecuteNonQuery();
                 }
+                writeOtherTables?.Invoke(command);
                 transaction.Commit();
             }
-            File.Move(temporary, path, overwrite: true);
+            File.Move(temporary, path, overwrite: writeOtherTables is null);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

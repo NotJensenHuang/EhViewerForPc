@@ -43,6 +43,26 @@ internal static class BookmarkTransferProbe
                 checks.Add(("android-export-all-tables", (long)command.ExecuteScalar()! == 10));
             }
             checks.Add(("merge-preserves-existing", EhBookmarkTransfer.Merge(bookmarks, EhBookmarkTransfer.Read(exported)) == (0, 1) && bookmarks.Count == 1));
+            var fullPath = Path.Combine(root, "library.db");
+            var backup = new MobileBackup();
+            var work = new MobileGallery(new EhGallerySummary { Gid = 42, Token = "abc123", Category = "Manga" },
+                1700000000000, 3, "样本", "42-sample");
+            backup.Searches.AddRange(bookmarks);
+            backup.Downloads.Add(work);
+            backup.Labels.Add(work.Label);
+            backup.History.Add(work);
+            backup.Favorites.Add(work);
+            backup.Bookmarks.Add(work);
+            backup.Filters.Add(new FilterRule { Text = "artist:" });
+            backup.BlockedUsers.Add("fixture");
+            backup.Tags[42] = ["artist:sample", "group:group1", "group:group2"];
+            backup.Write(fullPath, default);
+            var read = MobileBackup.Read(fullPath, default);
+            checks.Add(("mobile-queue", read.Downloads.Single().DirectoryName == "42-sample" && read.Labels.Single() == "样本"));
+            checks.Add(("mobile-progress", read.Favorites.Single().Gallery.Category == "Manga" &&
+                read.History.Single().Time == work.Time && read.Bookmarks.Single().Page == 3));
+            checks.Add(("mobile-tags", read.Filters.Single().Text == "artist:" && read.Tags[42].SequenceEqual(backup.Tags[42]) &&
+                read.BlockedUsers.Single() == "fixture" && read.Searches.Count == 1));
         }
         catch (Exception failure) { error = failure.GetType().Name + ": " + failure.Message; checks.Add(("unhandled", false)); }
         bool passed = checks.All(c => c.Passed);

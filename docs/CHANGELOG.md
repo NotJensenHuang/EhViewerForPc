@@ -1,5 +1,12 @@
 # 变更记录
 
+## 2026-12-12 移动端数据库文件迁移
+
+- `MobileBackup.cs`、`EhBookmarkTransfer.cs` 复用移动端 SQLite 结构，读取十张表，将命名空间和标签过滤分别转换，导出不覆盖原文件。
+- `SettingsPage.axaml`、`SettingsViewModel.Backup.cs`、`AppServices.Backup.cs`、`WorkCatalog.cs` 增加预览、合并去重、画廊标签及阅读进度恢复。
+- `DownloadManager.Backup.cs` 合并分组与暂停任务，拒绝沿用外部路径或已占用目录。
+- `BookmarkTransferProbe.cs`、`UiAuditService.cs` 增加原生数据库往返检查与深浅色维护界面审计。
+
 ## 2026-12-12 维护工具与版本检查
 
 - `DownloadsViewModel.cs`、`SettingsPage.axaml` 增加下载路径缓存刷新、空闲内存清理和关于、帮助、许可、反馈入口。

@@ -110,6 +110,27 @@ public partial class SettingsPage : UserControl
     private void OnMangaTranslationSettings(object? sender, RoutedEventArgs e) =>
         MangaTranslationSettingsRequested?.Invoke(this, EventArgs.Empty);
 
+    private async void OnReadDatabase(object? sender, RoutedEventArgs e) => await ChooseDatabaseAsync(false);
+    private async void OnWriteDatabase(object? sender, RoutedEventArgs e) => await ChooseDatabaseAsync(true);
+
+    private async Task ChooseDatabaseAsync(bool export)
+    {
+        if (DataContext is not SettingsViewModel vm || TopLevel.GetTopLevel(this)?.StorageProvider is not { } provider) return;
+        try
+        {
+            var format = new FilePickerFileType("EhViewer 数据库") { Patterns = ["*.db", "*.sqlite"] };
+            using var file = export
+                ? await provider.SaveFilePickerAsync(new()
+                {
+                    Title = "导出到新文件", DefaultExtension = "db", FileTypeChoices = [format],
+                    SuggestedFileName = $"EhViewer-{DateTime.Now:yyyyMMdd-HHmmss}.db",
+                })
+                : (await provider.OpenFilePickerAsync(new() { Title = "选择数据库", FileTypeFilter = [format] })).FirstOrDefault();
+            if (file?.TryGetLocalPath() is { } path) await vm.TransferDatabaseAsync(path, export);
+        }
+        catch (Exception) { vm.BackupMessage = "无法选择数据库文件"; }
+    }
+
     private async void OnExportLog(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not SettingsViewModel vm || TopLevel.GetTopLevel(this)?.StorageProvider is not { } provider) return;

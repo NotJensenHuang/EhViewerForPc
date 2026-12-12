@@ -574,6 +574,20 @@
             <Button Content="释放空闲内存" Command="{Binding ClearMemoryCommand}" />
             <Button Content="清除下载路径缓存" Command="{Binding RefreshDownloadPathsCommand}" />
           </WrapPanel>
+          <Expander Header="移动端数据库迁移" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="8">
+              <SelectableTextBlock Classes="muted" TextWrapping="Wrap" Text="备份包含搜索书签、本地收藏、阅读历史与位置、下载记录及分组、排除规则和屏蔽用户。不含登录凭据、图片和纯本地作品。数据库含私人记录和画廊令牌，请妥善保管。" />
+              <WrapPanel Classes="actions" IsEnabled="{Binding !BackupBusy}">
+                <Button Content="导入数据库" Click="OnReadDatabase" />
+                <Button Content="导出数据库" Click="OnWriteDatabase" />
+              </WrapPanel>
+              <SelectableTextBlock Text="{Binding BackupMessage}" TextWrapping="Wrap" />
+              <WrapPanel Classes="actions" IsVisible="{Binding PreviewReady}" IsEnabled="{Binding !BackupBusy}">
+                <Button Content="确认合并" Command="{Binding MergeBackupCommand}" />
+                <Button Content="取消" Command="{Binding DiscardBackupCommand}" />
+              </WrapPanel>
+            </StackPanel>
+          </Expander>
           <Expander Header="故障诊断" HorizontalAlignment="Stretch">
             <StackPanel Spacing="8">
               <CheckBox IsChecked="{Binding SaveCrashLog}" Content="记录未处理异常的类型和调用栈" />

@@ -130,7 +130,11 @@ public static class UiAuditService
                 var point = control.TranslatePoint(default, window);
                 if (point is not { } p || p.Y >= window.ClientSize.Height || p.Y + control.Bounds.Height <= 0) continue;
                 if (p.X < -1 || p.X + control.Bounds.Width > window.ClientSize.Width + 1)
-                    report.HorizontalOverflows.Add($"{name}: {control.GetType().Name} {control.Name} {p.X:F0}+{control.Bounds.Width:F0} > {window.ClientSize.Width:F0}");
+                {
+                    var scroll = control.FindAncestorOfType<ScrollViewer>();
+                    var label = (control as Button)?.Content as string;
+                    report.HorizontalOverflows.Add($"{name}: {control.GetType().Name} {control.Name} {label} {p.X:F0}+{control.Bounds.Width:F0} > {window.ClientSize.Width:F0} scroll={scroll?.Name}");
+                }
             }
         }
         void SeedFeed(OnlineFeedViewModel feed)
@@ -375,6 +379,9 @@ public static class UiAuditService
             window.Width = width;
             window.Height = height;
             window.SetPaneOpenForAudit(width > 920);
+            shell.Navigate("settings");
+            shell.Settings.SelectedCategoryIndex = 6;
+            await Capture("settings-maintenance", FormattableString.Invariant($"{themeName}-{width:0}x{height:0}"));
             await Document(new MangaTranslationSettingsPage(shell.MangaTranslationSettings),
                 "settings-manga-translation", FormattableString.Invariant($"{themeName}-{width:0}x{height:0}"));
             using var detail = new OnlineGalleryViewModel(AppServices.Current, shell, summary);

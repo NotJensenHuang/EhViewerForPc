@@ -123,6 +123,8 @@ components:
 
 ## Reader and Search States
 
+- Show a read-only summary before merging a mobile database. Preserve existing reading positions and folders, restore new tasks paused and indicate skipped entries. Keep export separate from the search-only dialog.
+
 - Keep diagnostic switches, release links, and feedback in Maintenance. Show which data is retained before export. Never initiate an installation from the update check.
 
 - The account page separates read-only profile and quota data from confirmed session copying and paid resets. The black theme inherits dark controls. Keep startup protection within the main window.

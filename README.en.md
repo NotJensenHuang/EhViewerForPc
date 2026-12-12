@@ -144,6 +144,7 @@ Online browsing is available on first launch. To use the local library, point "L
 | Reader | Single / vertical / horizontal modes, animation, progress, online page source | On-demand pagination, placeholder backfill, shared progress key, image memory budget |
 | Manga Translation | Japanese-to-Simplified-Chinese manual and automatic translation and region review | Local models try GPU first. The affected model falls back to CPU on a GPU failure |
 | Downloads | Queue, resume, concurrency and throttling, directory relocation | Persisted state, atomic writes, migration journal and rollback |
+| Database migration | Preview and merge a `.db` file in Maintenance, or export to a new file | Searches, local favorites, history, reading positions, gallery tags, exclusion rules, blocked users, download groups and directory names. Restored tasks stay paused. Cookies, images and local-only works are excluded. |
 | Maintenance | Release idle memory, refresh download paths and export diagnostic summaries | Optional crash and sanitized page diagnostics, manual or startup GitHub release checks, licenses and feedback |
 | Account and privacy | Profile, funds, events, site preferences and quota reset | Confirm cookie copying and paid resets. The startup PIN guards the window only. Capture protection depends on Windows support. |
 | Comic import | Select ZIP, CBZ, RAR, CBR or an image folder under Downloads to copy and open | Natural filename order with independent page numbers, source files retained. Optional import after direct archive downloads |
@@ -244,7 +245,7 @@ All unattended modes run without dialogs; diagnostics can be written to the path
 | `--probe-file <path>` | Diagnose one image: decodable or timing out |
 | `--single-instance-probe <out.json>` | Unattended single-instance check: hide the window, signal from a second process, assert it is restored and the gallery id forwarded |
 | `--image-search-probe-root <dir> --out <json>` | Windowless check of the application image-search service chain (requires an empty directory) |
-| `--bookmark-probe-root <dir> --out <json>` | Windowless check of bookmark import/export compatibility (requires an empty directory) |
+| `--bookmark-probe-root <dir> --out <json>` | Windowless compatibility check for bookmarks and mobile database import/export (requires an empty directory) |
 | `--manga-translation-worker <PNG> <model-dir> <native-dir> <model-id> zh-CN` | Internal windowless reader worker. Requests for retired models or other target languages exit with code 3 |
 | `--verbose` | More detailed diagnostics |
 
