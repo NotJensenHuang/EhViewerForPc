@@ -34,6 +34,7 @@ public enum FitMode
     FitWidth = 1,
     FitHeight = 2,
     Original = 3,
+    Fixed = 4,
 }
 
 public enum ReaderBackground
@@ -121,6 +122,16 @@ public sealed class AppSettings
     public AppTheme Theme { get; set; } = AppTheme.Dark;
     public ReadingMode DefaultReadingMode { get; set; } = ReadingMode.Single;
     public FitMode DefaultFitMode { get; set; } = FitMode.FitPage;
+    public bool ReverseSingleClick { get; set; }
+    public int ReaderAnchor { get; set; }
+    public int FixedZoomPercent { get; set; } = 100;
+    public int AutoTurnSeconds { get; set; } = 10;
+    public int PrefetchPages { get; set; } = 1;
+    public bool KeepReaderAwake { get; set; }
+    public bool ShowReaderClock { get; set; }
+    public bool ShowReaderBattery { get; set; }
+    public bool ShowReaderProgress { get; set; } = true;
+    public bool ReaderGap { get; set; }
     public bool RightToLeft { get; set; } = true;
     public bool SeparateFirstPageInDoubleMode { get; set; } = true;
     public ReaderBackground ReaderBackground { get; set; } = ReaderBackground.Black;

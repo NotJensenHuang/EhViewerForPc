@@ -277,6 +277,21 @@ public sealed class OnlineReaderSource : IReaderSource, IDisposable
         return _requests[index] = new ReadPageRequest(request, _services, _details, index + 1, _originalImages, _resampledWidth);
     }
 
+    // 额外预读只填充缓存，避免重复解码、改变当前页画质标记或写入正式下载目录。
+    internal async Task PrefetchAsync(int firstIndex, int count, CancellationToken token)
+    {
+        int end = Math.Min(firstIndex + count, Pages.Count);
+        for (int index = firstIndex; index < end; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (_services.PageImages.TryGetCachedPath(_details.Gid, index + 1, _originalImages, _resampledWidth,
+                out _, out _, _details.Site)) continue;
+            if (await _index.GetPageAsync(index + 1, token).ConfigureAwait(false) is not { } page) return;
+            await _services.PageImages.GetAsync(page, _originalImages, token, _resampledWidth, site: _details.Site)
+                .ConfigureAwait(false);
+        }
+    }
+
     private sealed class ReadPageRequest(IImageRequest request, AppServices services, EhGalleryDetails details,
         int page, bool original, int width) : IImageRequest
     {

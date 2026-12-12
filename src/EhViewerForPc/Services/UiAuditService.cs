@@ -290,6 +290,15 @@ public static class UiAuditService
                     await readerVm.SetModeAsync(ReadingMode.Single);
                     var reader = new ReaderPage(readerVm) { Title = item.Title };
                     window.ShowDiagnosticPage(reader); await Capture("reader-single", variant);
+                    readerVm.ShowReaderClock = true;
+                    readerVm.ShowReaderBattery = true;
+                    readerVm.ReaderGap = true;
+                    readerVm.SelectedFit = readerVm.FitOptions.Last();
+                    readerVm.ReaderAnchor = 2;
+                    await Capture("reader-options", variant);
+                    readerVm.SelectedFit = readerVm.FitOptions.First();
+                    readerVm.ReaderAnchor = 0;
+                    readerVm.ReaderGap = readerVm.ShowReaderClock = readerVm.ShowReaderBattery = false;
                     await readerVm.SetModeAsync(ReadingMode.Continuous); await Task.Delay(500); await Capture("reader-continuous", variant);
                     await readerVm.SetModeAsync(ReadingMode.Double); await Task.Delay(500); await Capture("reader-horizontal", variant);
                     reader.ToggleImmersive();

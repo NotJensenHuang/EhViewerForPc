@@ -12,9 +12,17 @@ namespace EhViewerForPc.ViewModels;
 /// </summary>
 public sealed class ContinuousPageItem : ObservableObject
 {
-    /// <summary>Gap between consecutive pages. Zero: continuous mode renders
-    /// pages flush so a gallery reads like one seamless strip.</summary>
-    public const double Gap = 0;
+    private double _gap;
+    public double Gap
+    {
+        get => _gap;
+        set
+        {
+            if (!SetProperty(ref _gap, value)) return;
+            OnPropertyChanged(nameof(SlotWidth));
+            OnPropertyChanged(nameof(SlotHeight));
+        }
+    }
     private const double PlaceholderWidth = 1200;
     private const double PlaceholderHeight = 1600;
 
@@ -138,7 +146,10 @@ public sealed class ContinuousPageItem : ObservableObject
     public double DisplayWidth
     {
         get => _displayWidth;
-        private set => SetProperty(ref _displayWidth, value);
+        private set
+        {
+            if (SetProperty(ref _displayWidth, value)) OnPropertyChanged(nameof(SlotWidth));
+        }
     }
 
     public double DisplayHeight

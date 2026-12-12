@@ -34,7 +34,27 @@ public partial class ReaderPage
             PlatformLauncher.RevealFile(source.Path);
         }));
 
-        var flyout = new MenuFlyout { ItemsSource = new[] { copy, save, reveal } };
+        var quick = new MenuItem { Header = "快速保存到图片文件夹" };
+        quick.Click += async (_, _) => await RunImageActionAsync("快速保存", async () =>
+        {
+            string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            if (pictures.Length == 0) throw new IOException("找不到系统图片文件夹。");
+            string saved = await Task.Run(() => QuickSaveAsync(source, pictures));
+            if (!_disposed) (TopLevel.GetTopLevel(this) as MainWindow)?.Shell?.Notify("已保存到 " + saved);
+        });
+        var share = new MenuItem { Header = "分享原文件（复制后粘贴）" };
+        share.Click += async (_, _) => await RunImageActionAsync("分享原文件", async () =>
+        {
+            var provider = TopLevel.GetTopLevel(this)?.StorageProvider ?? throw new IOException("文件服务不可用。");
+            var clipboard = Clipboard ?? throw new IOException("剪贴板不可用。");
+            using var file = await provider.TryGetFileFromPathAsync(source.Path) ?? throw new IOException("找不到原文件。");
+            using var input = OpenImage(source);
+            if (_disposed) return;
+            await clipboard.SetFileAsync(file);
+            await clipboard.FlushAsync();
+            if (!_disposed) (TopLevel.GetTopLevel(this) as MainWindow)?.Shell?.Notify("原文件已复制，请在目标应用中粘贴");
+        });
+        var flyout = new MenuFlyout { ItemsSource = new[] { copy, share, quick, save, reveal } };
         flyout.ShowAt(target, showAtPointer: e.TryGetPosition(target, out _));
         e.Handled = true;
     }
@@ -83,6 +103,15 @@ public partial class ReaderPage
         string path = file.TryGetLocalPath() ?? throw new IOException("请选择本地文件位置。");
         await Task.Run(() => SaveOriginalAsync(source, path));
         if (!_disposed) (TopLevel.GetTopLevel(this) as MainWindow)?.Shell?.Notify("图片已保存");
+    }
+
+    internal static async Task<string> QuickSaveAsync(ReaderTranslationImage source, string pictures)
+    {
+        var target = Directory.CreateDirectory(Path.Combine(pictures, "EhViewerForPc"));
+        if ((target.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("保存目录不能是链接。");
+        string path = Path.Combine(target.FullName, $"EhViewer-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}" + GetImageExtension(source));
+        await SaveOriginalAsync(source, path);
+        return path;
     }
 
     private static string GetImageExtension(ReaderTranslationImage source)

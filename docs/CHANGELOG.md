@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-12 阅读选项、预读与快速保存
+
+- `ReaderViewModel.Options.cs`、`ReaderPage.Playback.cs` 增加定时翻页、前台常亮、时钟电量和页间距。
+- `ZoomPanView.cs`、`ReaderPage.axaml` 新增单页反向点击、固定缩放、开页定位和进度显示开关。
+- `ReaderSources.cs`、`ReaderPage.ImageActions.cs` 支持分级预读、快速保存与复制原文件。
+
 ## 2026-12-12 在线列表偏好、标签组合、访问历史与新版下载
 
 - `OnlineFeedViewModel.Display.cs`、`OnlineFeedPage.axaml`、`OnlineCardTemplates.axaml` 增加列表与启动偏好、日期与页码跳转、随机、输入联想、标签多选及叠加、卡片收藏、复制和副本核对。

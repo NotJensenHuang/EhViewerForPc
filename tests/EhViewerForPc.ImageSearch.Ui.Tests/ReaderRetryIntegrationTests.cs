@@ -18,6 +18,42 @@ namespace EhViewerForPc.ImageSearch.Ui.Tests;
 public sealed class ReaderRetryIntegrationTests
 {
     [AvaloniaFact]
+    public async Task ReaderPlaybackOptionsAndQuickSaveRespectTheOriginalPage()
+    {
+        using var fixture = new Fixture();
+        using var reader = new ReaderViewModel(fixture.Services, fixture.Info, initialPageNumber: 1);
+        await reader.InitializeAsync();
+        reader.PreloadIndex = 0;
+        Assert.Null(reader.PreloadRequest);
+        reader.ReverseSingleClick = true;
+        reader.SelectedFit = reader.FitOptions.Last();
+        Assert.Equal(FitMode.Fixed, reader.FitMode);
+        reader.ToggleAutoTurnCommand.Execute(null);
+        reader.TurnIfReady();
+        Assert.True(reader.CurrentPageNumber > 1);
+        reader.GoToIndex(reader.PageCount - 1, true);
+        reader.TurnIfReady();
+        Assert.False(reader.AutoTurning);
+        await reader.SetModeAsync(ReadingMode.Continuous);
+        reader.ReaderGap = true;
+        var first = reader.ContinuousItems[0];
+        Assert.Equal(first.DisplayHeight + 12, reader.ContinuousItems[1].Top);
+        reader.ReaderGap = false;
+        Assert.Equal(first.DisplayHeight, reader.ContinuousItems[1].Top);
+
+        string path = Path.Combine(fixture.Folder, "00000001.png");
+        byte[] before = File.ReadAllBytes(path);
+        using var input = File.OpenRead(path);
+        var image = ReaderTranslationImage.TryCapture(path, input)!.Value;
+        string pictures = Path.Combine(Path.GetDirectoryName(fixture.Folder)!, "pictures");
+        var saved = await ReaderPage.QuickSaveAsync(image, pictures);
+        var next = await ReaderPage.QuickSaveAsync(image, pictures);
+        Assert.NotEqual(saved, next);
+        Assert.Equal(before, File.ReadAllBytes(saved));
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [AvaloniaFact]
     public async Task LibraryJapaneseFilterUsesKnownMetadataForUntaggedCopies()
     {
         using var fixture = new Fixture();
@@ -245,6 +281,13 @@ public sealed class ReaderRetryIntegrationTests
         {
             window.Show(); window.ShowDiagnosticPage(page);
             await Task.Delay(100); Dispatcher.UIThread.RunJobs();
+            var playback = page.FindControl<Button>("PlaybackButton")!;
+            var options = (Flyout)playback.Flyout!;
+            options.ShowAt(playback);
+            Dispatcher.UIThread.RunJobs();
+            var panel = (StackPanel)((ScrollViewer)options.Content!).Content!;
+            Assert.Same(page.ViewModel.ToggleAutoTurnCommand, ((Button)panel.Children[0]).Command);
+            options.Hide();
             var more = window.FindControl<Button>("ReaderMoreButton")!;
             var menu = (MenuFlyout)more.Flyout!;
             menu.ShowAt(more); Dispatcher.UIThread.RunJobs();

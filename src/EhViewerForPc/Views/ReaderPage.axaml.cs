@@ -135,6 +135,7 @@ public partial class ReaderPage : DocumentPage
     private void OnUnloaded(object? sender, RoutedEventArgs e)
     {
         _loaded = false;
+        StopPlayback();
         _autoTranslationTimer.Stop();
         if (_disposed) return;
         _viewModel.CancelAutomaticTranslation();
@@ -160,6 +161,7 @@ public partial class ReaderPage : DocumentPage
     private async void OnLoaded(object? sender, RoutedEventArgs e)
     {
         _loaded = true;
+        StartPlayback();
         ScheduleAutoTranslation();
         try
         {
@@ -188,6 +190,7 @@ public partial class ReaderPage : DocumentPage
     {
         if (_disposed) return;
         _disposed = true;
+        StopPlayback();
         _viewModel.ScrollToRequested -= OnScrollToRequested;
         _viewModel.HorizontalScrollToRequested -= OnHorizontalScrollToRequested;
         _viewModel.PropertyChanged -= OnReaderPropertyChanged;

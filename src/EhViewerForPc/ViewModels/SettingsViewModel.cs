@@ -285,7 +285,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public string[] ThemeLabels { get; } = ["跟随系统", "深色", "浅色"];
     public string[] ModeLabels { get; } = ["单页", "纵向连续", "横向连续"];
-    public string[] FitLabels { get; } = ["适应页面", "适应宽度", "适应高度", "原始大小"];
+    public string[] FitLabels { get; } = ["适应页面", "适应宽度", "适应高度", "原始大小", "固定比例"];
     public string[] BackgroundLabels { get; } = ["黑色", "深灰", "灰色", "白色"];
     public string[] SiteLabels { get; } = ["E-Hentai", "ExHentai"];
     public string[] ProxyModeLabels { get; } = ["不使用代理", "跟随系统", "HTTP 代理", "SOCKS5 代理", "站点直连", "自动（默认）"];
@@ -341,7 +341,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public int FitIndex
     {
         get => _fitIndex;
-        set => SetProperty(ref _fitIndex, Math.Clamp(value, 0, 3));
+        set => SetProperty(ref _fitIndex, Math.Clamp(value, 0, 4));
     }
 
     public int BackgroundIndex

@@ -137,6 +137,23 @@ public sealed class ZoomPanView : Control
     public double CurrentZoom => _zoom;
     public bool IsLoading => _loading;
     public bool HasImage => _bitmap is not null;
+    private int _anchor;
+    private int _fixedPercent = 100;
+
+    internal void ConfigurePosition(int anchor, int percent)
+    {
+        _anchor = anchor;
+        _fixedPercent = Math.Clamp(percent, 25, 200);
+        PositionAtAnchor();
+        InvalidateVisual();
+    }
+
+    private void PositionAtAnchor()
+    {
+        _offsetX = _anchor switch { 1 or 3 => double.MaxValue, 2 or 4 => double.MinValue, _ => 0 };
+        _offsetY = _anchor switch { 1 or 2 => double.MaxValue, 3 or 4 => double.MinValue, _ => 0 };
+        ClampOffsets();
+    }
 
     /// <summary>True while an animation session is attached to the current page.</summary>
     internal bool HasAnimation => _animated is not null;
@@ -209,7 +226,15 @@ public sealed class ZoomPanView : Control
         }
         else if (change.Property == PreloadRequestProperty)
         {
-            TryPreload();
+            if (PreloadRequest == null)
+            {
+                _preloadGeneration++;
+                _preloadCancellation?.Cancel();
+                _preloaded?.Dispose();
+                _preloaded = null;
+                _preloadedKey = null;
+            }
+            else TryPreload();
         }
         else if (change.Property == RightToLeftProperty || change.Property == TranslationOverlayProperty)
         {
@@ -256,6 +281,7 @@ public sealed class ZoomPanView : Control
             string.Equals(_preloadedKey, request.Key, StringComparison.Ordinal))
         {
             _bitmap = _preloaded.Bitmap;
+            PositionAtAnchor();
             DecodedImage adopted = _preloaded;
             _translationImage = adopted.TranslationImage;
             _preloaded = null;
@@ -345,7 +371,7 @@ public sealed class ZoomPanView : Control
         {
             FitMode.FitWidth => ((int)Math.Round(viewportWidth), 0),
             FitMode.FitHeight => (0, (int)Math.Round(viewportHeight)),
-            FitMode.Original => (0, 0),
+            FitMode.Original or FitMode.Fixed => (0, 0),
             _ => ((int)Math.Round(viewportWidth), (int)Math.Round(viewportHeight)),
         };
     }
@@ -382,6 +408,7 @@ public sealed class ZoomPanView : Control
                     _failed = false;
                     RetireCurrent();
                     _bitmap = image.Bitmap;
+                    if (_zoom <= 1.001) PositionAtAnchor();
                     _translationImage = image.TranslationImage;
                     StartAnimation(image, generation, token);
                     if (_translationImage is not null) ReaderTranslationImageReady.Raise(this);
@@ -505,6 +532,7 @@ public sealed class ZoomPanView : Control
                 if (string.Equals(Request?.Key, request.Key, StringComparison.Ordinal) && _bitmap is null)
                 {
                     _bitmap = _preloaded.Bitmap;
+                    PositionAtAnchor();
                     DecodedImage adopted = _preloaded;
                     _translationImage = adopted.TranslationImage;
                     _preloaded = null;
@@ -833,6 +861,7 @@ public sealed class ZoomPanView : Control
             FitMode.FitWidth => Bounds.Width / image.Width,
             FitMode.FitHeight => Bounds.Height / image.Height,
             FitMode.Original => 1.0 / Math.Max(0.1, scaling),
+            FitMode.Fixed => _fixedPercent / 100.0 / Math.Max(0.1, scaling),
             _ => Math.Min(Bounds.Width / image.Width, Bounds.Height / image.Height),
         };
     }

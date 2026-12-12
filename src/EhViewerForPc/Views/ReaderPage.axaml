@@ -20,7 +20,7 @@
                            PreloadRequest="{Binding PreloadRequest}"
                            TranslationOverlay="{Binding ActiveTranslationOverlay}"
                            FitMode="{Binding FitMode}"
-                           RightToLeft="False"
+                           RightToLeft="{Binding ReverseSingleClick}"
                            MaxMegapixels="{Binding MaxMegapixels}"
                            MaxDimension="{Binding MaxDimension}"
                            AutomationProperties.AutomationId="Reader.PageImage"
@@ -59,9 +59,9 @@
           </ir:ItemsRepeater.Layout>
           <ir:ItemsRepeater.ItemTemplate>
             <DataTemplate x:DataType="vm:ContinuousPageItem">
-              <Border Width="{Binding DisplayWidth}" Height="{Binding DisplayHeight}"
+              <Border Width="{Binding DisplayWidth}" Height="{Binding SlotHeight}"
                       HorizontalAlignment="Center" Background="{DynamicResource AppBgAltBrush}">
-                <Grid>
+                <Grid Height="{Binding DisplayHeight}" VerticalAlignment="Top">
                   <controls:AsyncImage Source="{Binding Request}" TranslationOverlay="{Binding TranslationOverlay}"
                                        AutomationProperties.AutomationId="Reader.PageImage" ContextRequested="OnImageContextRequested"
                                        Stretch="Uniform" Animate="True" IsVisible="{Binding !IsMissing}" />
@@ -100,9 +100,9 @@
           </ir:ItemsRepeater.Layout>
           <ir:ItemsRepeater.ItemTemplate>
             <DataTemplate x:DataType="vm:ContinuousPageItem">
-              <Border Width="{Binding DisplayWidth}" Height="{Binding DisplayHeight}"
+              <Border Width="{Binding SlotWidth}" Height="{Binding DisplayHeight}"
                       Background="{DynamicResource AppBgAltBrush}">
-                <Grid>
+                <Grid Width="{Binding DisplayWidth}" HorizontalAlignment="Left">
                   <controls:AsyncImage Source="{Binding Request}" TranslationOverlay="{Binding TranslationOverlay}"
                                        AutomationProperties.AutomationId="Reader.PageImage" ContextRequested="OnImageContextRequested"
                                        Stretch="Uniform" Animate="True" IsVisible="{Binding !IsMissing}" />
@@ -143,6 +143,10 @@
         <SelectableTextBlock Text="{Binding RestoreHint}" Foreground="#F2F4F8" FontSize="12" TextWrapping="Wrap" />
       </Border>
 
+      <Border x:Name="StatusPanel" IsVisible="False" IsHitTestVisible="False" CornerRadius="6" Margin="12" Padding="8,4"
+              HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{DynamicResource AppSurfaceBrush}">
+        <TextBlock x:Name="ReadingStatus" FontFamily="{DynamicResource AppMonoFont}" FontSize="12" />
+      </Border>
       <!-- 沉浸模式保留退出入口。 -->
       <Button x:Name="ImmersiveExit" Content="退出沉浸（Esc）" IsVisible="False"
               HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16"
@@ -196,10 +200,10 @@
             BorderThickness="0,1,0,0" Padding="16,8" MinHeight="40">
       <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,10,*,10,Auto,14,Auto,Auto" RowSpacing="4">
         <Button Grid.Column="0" Content="上一页" Command="{Binding PrevPageCommand}" />
-        <Slider Grid.Column="2" Minimum="1" Maximum="{Binding SliderMaximum}" Value="{Binding SliderValue}"
+        <Slider Grid.Column="2" Minimum="1" Maximum="{Binding SliderMaximum}" Value="{Binding SliderValue}" IsVisible="{Binding ShowReaderProgress}"
                 VerticalAlignment="Center" IsEnabled="{Binding HasPages}" AutomationProperties.Name="阅读进度" />
         <Button Grid.Column="4" Content="下一页" Command="{Binding NextPageCommand}" />
-        <SelectableTextBlock Grid.Column="6" Text="{Binding PageLabel}" Classes="secondary" FontSize="12"
+        <SelectableTextBlock Grid.Column="6" Text="{Binding PageLabel}" Classes="secondary" FontSize="12" IsVisible="{Binding ShowReaderProgress}"
                    FontFamily="{DynamicResource AppMonoFont}" VerticalAlignment="Center" MinWidth="64"
                    TextAlignment="Right" />
         <StackPanel Grid.Column="7" Orientation="Horizontal" Margin="10,0,0,0" Spacing="6"
@@ -210,6 +214,41 @@
                   AutomationProperties.AutomationId="Reader.OpenTranslationText" />
         </StackPanel>
         <DockPanel Grid.Row="1" Grid.ColumnSpan="8">
+          <Button x:Name="PlaybackButton" DockPanel.Dock="Left" Content="阅读选项" Margin="0,0,6,0" AutomationProperties.AutomationId="Reader.Options">
+            <Button.Flyout>
+              <Flyout Placement="Top">
+                <ScrollViewer MaxHeight="288" Width="316">
+                  <StackPanel Spacing="6" Margin="0,0,12,0" x:DataType="vm:ReaderViewModel">
+                    <Button Content="{Binding AutoTurnLabel}" Command="{Binding ToggleAutoTurnCommand}" />
+                    <Grid ColumnDefinitions="*,144">
+                      <TextBlock Text="自动翻页间隔" VerticalAlignment="Center" />
+                      <ComboBox Grid.Column="1" ItemsSource="{Binding TurnDelayChoices}" SelectedIndex="{Binding TurnDelayIndex}" HorizontalAlignment="Stretch" AutomationProperties.Name="自动翻页间隔" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,144">
+                      <TextBlock Text="单页预读" VerticalAlignment="Center" />
+                      <ComboBox Grid.Column="1" ItemsSource="{Binding PreloadChoices}" SelectedIndex="{Binding PreloadIndex}" HorizontalAlignment="Stretch" AutomationProperties.Name="单页预读" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,144">
+                      <TextBlock Text="固定比例" VerticalAlignment="Center" />
+                      <ComboBox Grid.Column="1" ItemsSource="{Binding FixedZoomChoices}" SelectedIndex="{Binding FixedZoomIndex}" HorizontalAlignment="Stretch" AutomationProperties.Name="固定比例" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,144">
+                      <TextBlock Text="开页位置" VerticalAlignment="Center" />
+                      <ComboBox Grid.Column="1" ItemsSource="{Binding AnchorChoices}" SelectedIndex="{Binding ReaderAnchor}" HorizontalAlignment="Stretch" AutomationProperties.Name="开页位置" />
+                    </Grid>
+                    <TextBlock Classes="caption" Text="固定比例需在顶部选择“固定比例”。在线预读超过一页时，其余页仅写缓存。" TextWrapping="Wrap" />
+                    <CheckBox Content="单页模式从右向左翻页" IsChecked="{Binding ReverseSingleClick}" />
+                    <CheckBox Content="连续阅读显示页间距" IsChecked="{Binding ReaderGap}" />
+                    <CheckBox Content="阅读时保持屏幕常亮" IsChecked="{Binding KeepReaderAwake}" />
+                    <CheckBox Content="显示进度" IsChecked="{Binding ShowReaderProgress}" />
+                    <CheckBox Content="显示时钟" IsChecked="{Binding ShowReaderClock}" />
+                    <CheckBox Content="显示电量" IsChecked="{Binding ShowReaderBattery}" />
+                  </StackPanel>
+                </ScrollViewer>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button DockPanel.Dock="Left" Content="暂停翻页" Command="{Binding ToggleAutoTurnCommand}" Margin="0,0,6,0" IsVisible="{Binding AutoTurning}" />
           <ToggleButton x:Name="AutoTranslationToggle" DockPanel.Dock="Left" Content="自动翻译"
                         IsChecked="{Binding AutoTranslateReaderPages, Mode=TwoWay}"
                         AutomationProperties.AutomationId="Reader.AutoTranslate"

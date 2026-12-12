@@ -90,6 +90,7 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
             new FitOption(FitMode.FitWidth, "适应宽度"),
             new FitOption(FitMode.FitHeight, "适应高度"),
             new FitOption(FitMode.Original, "原始大小"),
+            new FitOption(FitMode.Fixed, "固定比例"),
         ];
         _selectedFit = _fitOptions.First(o => o.Value == services.Settings.DefaultFitMode);
         _mode = services.Settings.DefaultReadingMode;
@@ -363,7 +364,7 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
 
         int index = Math.Clamp(_index, 0, _pages.Count - 1);
         SingleRequest = _source.CreateRequest(index, refresh);
-        PreloadRequest = _index + 1 < _pages.Count ? _source.CreateRequest(_index + 1, refresh) : null;
+        PreloadRequest = PrefetchPages > 0 && _index + 1 < _pages.Count ? _source.CreateRequest(_index + 1, refresh) : null;
     }
 
     /// <summary>当前页重下（菜单与缺页提示上的按钮共用）。</summary>
@@ -873,6 +874,7 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
                     dimension.Height,
                     dimension.Known)
                 {
+                    Gap = ReaderGap ? 12 : 0,
                     RetryCommand = retry,
                 });
                 horizontal.Add(new ContinuousPageItem(
@@ -882,6 +884,7 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
                     dimension.Height,
                     dimension.Known)
                 {
+                    Gap = ReaderGap ? 12 : 0,
                     ReadIndex = i,
                     RetryCommand = retry,
                 });
@@ -1064,7 +1067,7 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
         foreach (ContinuousPageItem item in _horizontalDisplayItems)
         {
             item.Left = x;
-            x += item.DisplayWidth + ContinuousPageItem.Gap;
+            x += item.SlotWidth;
         }
     }
 
