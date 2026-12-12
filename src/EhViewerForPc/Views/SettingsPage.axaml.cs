@@ -110,6 +110,22 @@ public partial class SettingsPage : UserControl
     private void OnMangaTranslationSettings(object? sender, RoutedEventArgs e) =>
         MangaTranslationSettingsRequested?.Invoke(this, EventArgs.Empty);
 
+    private async void OnExportLog(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel vm || TopLevel.GetTopLevel(this)?.StorageProvider is not { } provider) return;
+        try
+        {
+            using var file = await provider.SaveFilePickerAsync(new()
+            {
+                Title = "导出到新文件",
+                SuggestedFileName = $"EhViewer-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
+                DefaultExtension = "txt",
+            });
+            if (file?.TryGetLocalPath() is { } path) await vm.ExportLogAsync(path);
+        }
+        catch (Exception) { vm.MaintenanceMessage = "无法选择导出位置"; }
+    }
+
     private void OnOpenDataDirectory(object? sender, RoutedEventArgs e)
     {
         if (DataContext is SettingsViewModel viewModel) viewModel.OpenDataDirectory();

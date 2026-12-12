@@ -173,6 +173,9 @@ public sealed class AppSettings
     public bool ShowChromeInReader { get; set; } = true;
     public bool ExcludeWindowFromCapture { get; set; }
     public string StartupPinHash { get; set; } = "";
+    public bool SaveFailedPageStructure { get; set; }
+    public bool SaveCrashLog { get; set; }
+    public bool CheckUpdatesAtStartup { get; set; }
     public string SidebarBackground { get; set; } = "";
     public string? LastScanCompletedUtc { get; set; }
 

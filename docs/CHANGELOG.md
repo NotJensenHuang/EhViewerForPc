@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-12 维护工具与版本检查
+
+- `DownloadsViewModel.cs`、`SettingsPage.axaml` 增加下载路径缓存刷新、空闲内存清理和关于、帮助、许可、反馈入口。
+- `EhClient.Diagnostics.cs`、`LogService.cs`、`App.axaml.cs` 提供可选的页面结构与崩溃记录、诊断摘要导出。
+- `EhViewerForPc.csproj`、`SettingsViewModel.Maintenance.cs` 对齐 MSIX 版本号，提供 GitHub 稳定版手动和可选启动检查。
+
 ## 2026-12-12 账号资料、额度与隐私设置
 
 - `EhClient.Account.cs`、`EhParser.cs`、`EhUrls.cs` 读取论坛头像昵称、站点偏好、余额和事件，修复额度句式和站点地址，重置前复核身份及费用。

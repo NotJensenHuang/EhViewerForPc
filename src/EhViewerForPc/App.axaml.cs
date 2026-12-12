@@ -93,6 +93,12 @@ public partial class App : Application
                 : new AppPaths(options.DataDirectory);
 
             AppServices services = AppServices.Initialize(paths);
+            void ReportCrash(object sender, UnhandledExceptionEventArgs failure)
+            {
+                if (services.Settings.SaveCrashLog && failure.ExceptionObject is Exception error)
+                    services.Log.RecordCrash(error);
+            }
+            AppDomain.CurrentDomain.UnhandledException += ReportCrash;
             if (options.UiSmoke)
             {
                 services.Settings.Download.RootPath = Path.Combine(Path.GetDirectoryName(paths.BaseDirectory)!, "smoke-downloads-" + Guid.NewGuid().ToString("N"));
@@ -159,6 +165,8 @@ public partial class App : Application
 
                 if (!await shell.InitializeAsync(options.Root)) return;
                 libraryReady = true;
+                if (!options.UiSmoke && services.Settings.CheckUpdatesAtStartup)
+                    _ = shell.Settings.CheckStartupVersionAsync(shell.Notify);
                 if (!string.IsNullOrWhiteSpace(options.Gallery))
                 {
                     shell.Library.OpenById(options.Gallery);
@@ -186,6 +194,7 @@ public partial class App : Application
             desktop.Exit += (_, _) =>
             {
                 // 先停监听再释放它所引用的窗口与服务，顺序与启动相反。
+                AppDomain.CurrentDomain.UnhandledException -= ReportCrash;
                 try { endpoint?.Dispose(); }
                 finally
                 {

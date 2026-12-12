@@ -94,6 +94,7 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
             OpenExternal(EhUrls.Home(services.Online.Site) + "history.php");
         Downloads = new DownloadsViewModel(services, Library);
         Settings = new SettingsViewModel(services);
+        Settings.RefreshDownloadPathsRequested += Downloads.RefreshLocalPaths;
         Downloads.DefaultLabelChanged += (oldName, newName) =>
         {
             if (Settings.DefaultDownloadLabel.Equals(oldName, StringComparison.OrdinalIgnoreCase))
@@ -568,6 +569,7 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         Downloads.Dispose();
         History.Dispose();
         Library.Dispose();
+        Settings.RefreshDownloadPathsRequested -= Downloads.RefreshLocalPaths;
         Settings.Dispose();
         MangaTranslationSettings.Dispose();
         Online.Dispose(); Favorites.Dispose();

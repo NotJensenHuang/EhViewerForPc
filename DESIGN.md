@@ -123,6 +123,8 @@ components:
 
 ## Reader and Search States
 
+- Keep diagnostic switches, release links, and feedback in Maintenance. Show which data is retained before export. Never initiate an installation from the update check.
+
 - The account page separates read-only profile and quota data from confirmed session copying and paid resets. The black theme inherits dark controls. Keep startup protection within the main window.
 
 - Label import actions with their destination and opening behavior. Keep the source archive available for recovery, and separate torrent save, retry and reveal actions.

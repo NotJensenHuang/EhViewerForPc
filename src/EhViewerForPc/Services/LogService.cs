@@ -33,6 +33,48 @@ public sealed class LogService
 
     public void Error(string message, Exception? exception = null) => Write("ERROR", message, exception);
 
+    public void RecordCrash(Exception error)
+    {
+        // 不写异常消息，避免把网络参数和本地路径复制进崩溃记录。
+        try
+        {
+            var stack = new System.Diagnostics.StackTrace(error, false);
+            Error($"Unhandled {error.GetType().Name} {stack}");
+        }
+        catch (Exception) { Error("Unhandled exception"); }
+    }
+
+    public void ExportSummary(string target, CancellationToken token)
+    {
+        var details = new StringBuilder();
+        var counts = new Dictionary<string, int>();
+        lock (_gate)
+        {
+            if (File.Exists(_file))
+            {
+                foreach (var line in File.ReadLines(_file))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (line.Length < 31 || !DateTime.TryParseExact(line.AsSpan(0, 23), "yyyy-MM-dd HH:mm:ss.fff",
+                            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var stamp))
+                        continue;
+                    var level = line.AsSpan(24).StartsWith("[WARN] ") ? "WARN" :
+                        line.AsSpan(24).StartsWith("[ERROR] ") ? "ERROR" : "INFO";
+                    counts[level] = counts.GetValueOrDefault(level) + 1;
+                    if (level != "INFO" && details.Length < 256 * 1024)
+                        details.Append(stamp.ToString("O")).Append(' ').Append(level)
+                            .AppendLine(line.AsSpan(24).StartsWith("[ERROR] Unhandled ") ? " crash" : "");
+                }
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        using var stream = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var writer = new StreamWriter(stream, Encoding.UTF8);
+        writer.WriteLine($"EhViewer for PC {typeof(LogService).Assembly.GetName().Version} | {Environment.OSVersion.Version}");
+        foreach (var pair in counts) writer.WriteLine($"{pair.Key} {pair.Value}");
+        writer.Write(details);
+    }
+
     private void Write(string level, string message, Exception? exception)
     {
         try

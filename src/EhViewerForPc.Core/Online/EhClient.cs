@@ -61,6 +61,7 @@ public sealed partial class EhClient : IDisposable
         _log = log;
         if (paths is not null)
         {
+            _diagnosticDirectory = paths.LogDirectory;
             _upstreamHosts = new UpstreamHostsService(paths, log);
             _upstreamHosts.Configure(settings.Network);
         }
@@ -413,7 +414,13 @@ public sealed partial class EhClient : IDisposable
             "e-hentai.org" => EhSite.EHentai,
             _ => Site,
         };
-        EhGalleryListPage page = EhParser.ParseGalleryList(html, site, pageIndex);
+        EhGalleryListPage page;
+        try { page = EhParser.ParseGalleryList(html, site, pageIndex); }
+        catch
+        {
+            RecordFailedPage(html);
+            throw;
+        }
         if (page.Items.Count == 0 && page.StatusMessage is null)
         {
             page.StatusMessage = EhParser.DetectMessage(html) ?? "没有结果";
@@ -454,9 +461,16 @@ public sealed partial class EhClient : IDisposable
         EhSite requestSite = site ?? Site;
         string url = EhUrls.Detail(requestSite, gid, token);
         string html = await GetStringAsync(url, null, cancellationToken).ConfigureAwait(false);
-        EhGalleryDetails details = EhParser.ParseGalleryDetail(html, requestSite, gid, token);
+        EhGalleryDetails details;
+        try { details = EhParser.ParseGalleryDetail(html, requestSite, gid, token); }
+        catch
+        {
+            RecordFailedPage(html);
+            throw;
+        }
         if (details.Title.Length == 0 && details.JapaneseTitle.Length == 0)
         {
+            RecordFailedPage(html);
             throw new EhException(EhParser.DetectMessage(html) ?? "无法解析画廊详情", requiresSignIn: !IsSignedIn);
         }
 

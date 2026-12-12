@@ -144,6 +144,7 @@ Online browsing is available on first launch. To use the local library, point "L
 | Reader | Single / vertical / horizontal modes, animation, progress, online page source | On-demand pagination, placeholder backfill, shared progress key, image memory budget |
 | Manga Translation | Japanese-to-Simplified-Chinese manual and automatic translation and region review | Local models try GPU first. The affected model falls back to CPU on a GPU failure |
 | Downloads | Queue, resume, concurrency and throttling, directory relocation | Persisted state, atomic writes, migration journal and rollback |
+| Maintenance | Release idle memory, refresh download paths and export diagnostic summaries | Optional crash and sanitized page diagnostics, manual or startup GitHub release checks, licenses and feedback |
 | Account and privacy | Profile, funds, events, site preferences and quota reset | Confirm cookie copying and paid resets. The startup PIN guards the window only. Capture protection depends on Windows support. |
 | Comic import | Select ZIP, CBZ, RAR, CBR or an image folder under Downloads to copy and open | Natural filename order with independent page numbers, source files retained. Optional import after direct archive downloads |
 | List options | Detail or thumbnail layout, title priority, page counts, progress, startup tab, jump and random actions | Suggestions and multi-tag search with a single-step undo. Optional clipboard prompts, visit history and daily tag updates |

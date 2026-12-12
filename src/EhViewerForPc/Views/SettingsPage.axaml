@@ -570,6 +570,34 @@
               <Button Content="清除扫描缓存" Click="OnClearCache" />
             </controls:SettingsRow.Action>
           </controls:SettingsRow>
+          <WrapPanel Classes="actions">
+            <Button Content="释放空闲内存" Command="{Binding ClearMemoryCommand}" />
+            <Button Content="清除下载路径缓存" Command="{Binding RefreshDownloadPathsCommand}" />
+          </WrapPanel>
+          <Expander Header="故障诊断" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="8">
+              <CheckBox IsChecked="{Binding SaveCrashLog}" Content="记录未处理异常的类型和调用栈" />
+              <CheckBox IsChecked="{Binding SaveFailedPageStructure}" Content="保留解析失败的页面结构" />
+              <SelectableTextBlock Classes="muted" TextWrapping="Wrap" Text="日志目录最多保留三份列表或详情页结构，不含正文、链接和表单值。导出摘要仅包含版本、事件计数和告警时间。" />
+              <Button Content="导出诊断摘要" Click="OnExportLog" />
+            </StackPanel>
+          </Expander>
+          <SelectableTextBlock Text="{Binding MaintenanceMessage}" TextWrapping="Wrap" />
+          <Expander Header="关于、更新与开源许可" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="8">
+              <SelectableTextBlock Text="{Binding VersionText}" FontWeight="SemiBold" />
+              <CheckBox Content="启动时检查 GitHub 稳定版本" IsChecked="{Binding CheckUpdatesAtStartup}" />
+              <WrapPanel Classes="actions">
+                <Button Content="检查更新" Command="{Binding CheckVersionCommand}" IsEnabled="{Binding !CheckingVersion}" />
+                <Button Content="发布页" Command="{Binding OpenProjectCommand}" CommandParameter="releases" />
+                <Button Content="项目主页" Command="{Binding OpenProjectCommand}" />
+                <Button Content="帮助" Command="{Binding OpenProjectCommand}" CommandParameter="help" />
+                <Button Content="反馈问题" Command="{Binding OpenProjectCommand}" CommandParameter="issues" />
+              </WrapPanel>
+              <SelectableTextBlock Text="{Binding UpdateMessage}" TextWrapping="Wrap" />
+              <SelectableTextBlock Classes="muted" TextWrapping="Wrap" Text="采用 MIT 许可的组件包括 Avalonia、FluentAvaloniaUI、CommunityToolkit.Mvvm、SkiaSharp、Microsoft.Data.Sqlite、SharpCompress 和 ComputeSharp。完整依赖说明见项目主页。" />
+            </StackPanel>
+          </Expander>
         </StackPanel>
 
       </StackPanel>

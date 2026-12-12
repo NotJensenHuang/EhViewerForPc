@@ -5,6 +5,18 @@ namespace EhViewerForPc.Core.Tests;
 public sealed class AccountParityTests
 {
     [Fact]
+    public void DiagnosticStructureDropsTextFormValuesScriptsAndUnknownTags()
+    {
+        var report = EhClient.DescribeStructure("""
+            <div id="gdd"><script>secret</script><input value="secret"><a href="secret">secret</a>
+            <secret id="secret">secret</secret></div>
+            """);
+        Assert.Contains("div#gdd", report);
+        Assert.Contains("input", report);
+        Assert.DoesNotContain("secret", report);
+    }
+
+    [Fact]
     public void RecognizesResetPriceAndRequiresAnEnabledResetControl()
     {
         const string summary = """

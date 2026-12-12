@@ -127,6 +127,13 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(RootPathDisplay));
     }
 
+    internal void RefreshLocalPaths()
+    {
+        _reconciledUtc.Clear();
+        _imported.Clear();
+        SyncAll(reconcileLocal: true);
+    }
+
     public void SyncAll(bool reconcileLocal = false)
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
