@@ -37,7 +37,13 @@
           <TextBlock Classes="group-title" Text="登录" />
           <Border Classes="settings-row">
             <StackPanel Spacing="10">
-              <SelectableTextBlock Text="{Binding AccountUserText}" TextWrapping="Wrap" FontWeight="SemiBold" />
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <controls:AsyncImage Source="{Binding ProfileAvatar}" IsVisible="{Binding !!ProfileAvatar}" Width="44" Height="44" Stretch="Uniform" />
+                <StackPanel>
+                  <SelectableTextBlock Text="{Binding AccountUserText}" TextWrapping="Wrap" FontWeight="SemiBold" />
+                  <SelectableTextBlock Text="{Binding ProfileName}" IsVisible="{Binding !!ProfileName.Length}" MaxWidth="280" TextWrapping="Wrap" />
+                </StackPanel>
+              </StackPanel>
               <WrapPanel Classes="actions">
                 <Button Content="网页登录" Classes="accent" Click="OnWebLogin" IsVisible="{Binding !IsSignedIn}" />
                 <Button Content="更换账号" Click="OnWebLogin" IsVisible="{Binding IsSignedIn}" />
@@ -46,9 +52,45 @@
                 <Button Content="注册账号" Classes="ghost" Command="{Binding OpenRegisterPageCommand}" />
               </WrapPanel>
               <SelectableTextBlock Text="{Binding AccountStatus}" Classes="caption" TextWrapping="Wrap" />
+              <StackPanel Spacing="6" IsVisible="{Binding IsSignedIn}">
+                <WrapPanel Classes="actions" IsEnabled="{Binding !LoadingAccountInfo}">
+                  <Button Content="论坛资料" Command="{Binding AccountActionCommand}" CommandParameter="Profile" />
+                  <Button Content="站点偏好" Command="{Binding AccountActionCommand}" CommandParameter="Preferences" />
+                  <Button Content="额度与余额" Command="{Binding AccountActionCommand}" CommandParameter="Quota" />
+                  <Button Content="重置额度…" Command="{Binding PrepareResetCommand}" IsVisible="{Binding CanResetQuota}" />
+                  <Button Content="复制登录 Cookie…" Command="{Binding ToggleCookieNoticeCommand}" />
+                </WrapPanel>
+                <StackPanel Spacing="6" IsVisible="{Binding ShowCookieNotice}">
+                  <SelectableTextBlock Text="Cookie 等同登录凭据。剪贴板历史和同步可能保留副本，请勿发送给他人。" TextWrapping="Wrap" />
+                  <WrapPanel Classes="actions">
+                    <Button Content="确认复制" Click="OnCopySession" />
+                    <Button Content="取消" Command="{Binding ToggleCookieNoticeCommand}" />
+                  </WrapPanel>
+                </StackPanel>
+                <SelectableTextBlock Text="{Binding AccountInfo}" IsVisible="{Binding !!AccountInfo.Length}" TextWrapping="Wrap" />
+                <StackPanel IsVisible="{Binding ConfirmResetQuota}">
+                  <SelectableTextBlock Text="重置会立即消耗上述 GP，是否继续？" TextWrapping="Wrap" />
+                  <WrapPanel Classes="actions">
+                    <Button Content="确认扣费并重置" Command="{Binding AccountActionCommand}" CommandParameter="Reset" />
+                    <Button Content="取消" Command="{Binding CancelResetCommand}" />
+                  </WrapPanel>
+                </StackPanel>
+                <SelectableTextBlock Text="{Binding AccountMessage}" IsVisible="{Binding !!AccountMessage.Length}" TextWrapping="Wrap" />
+                <SelectableTextBlock Text="{Binding PersonalSettings}" IsVisible="{Binding !!PersonalSettings.Length}" TextWrapping="Wrap" />
+                <Button Content="在浏览器编辑站点设置" Command="{Binding OpenSiteImageSettingsCommand}" />
+              </StackPanel>
             </StackPanel>
           </Border>
 
+          <Border Classes="settings-row">
+            <StackPanel Spacing="6">
+              <WrapPanel Classes="actions">
+                <Button Content="选择侧栏背景" Click="OnPickSidebar" />
+                <Button Content="移除背景" Click="OnClearSidebar" IsVisible="{Binding !!SidebarBackground.Length}" />
+              </WrapPanel>
+              <CheckBox Content="显示已登录站点的事件提示" IsChecked="{Binding ShowSiteEvents}" />
+            </StackPanel>
+          </Border>
           <controls:SettingsRow Header="站点" Description="{Binding ExAccessText}">
             <controls:SettingsRow.Action>
               <ComboBox Width="180" ItemsSource="{Binding SiteLabels}" SelectedIndex="{Binding SiteIndex}"
@@ -107,6 +149,14 @@
           </Border>
 
           <TextBlock Classes="group-title" Text="域名解析" />
+          <Border Classes="settings-row">
+            <StackPanel>
+              <SelectableTextBlock Text="站点直连选项" FontWeight="SemiBold" />
+              <CheckBox Content="使用 E-Hentai 内置与同步地址" IsChecked="{Binding DirectEh}" />
+              <CheckBox Content="使用 ExHentai 内置与同步地址" IsChecked="{Binding DirectEx}" />
+              <CheckBox Content="直连时优先尝试无 SNI 连接，失败后使用标准 SNI" IsChecked="{Binding DirectNoSni}" />
+            </StackPanel>
+          </Border>
           <controls:SettingsRow Header="DNS over HTTPS" Description="使用加密 DNS 解析站点域名。">
             <controls:SettingsRow.Action>
               <ToggleSwitch IsChecked="{Binding UseDoh}" OnContent="" OffContent=""
@@ -130,6 +180,12 @@
         <!-- ============================================================ 浏览 -->
         <StackPanel Spacing="4" IsVisible="{Binding SelectedCategoryIndex, Converter={StaticResource IndexMatch}, ConverterParameter='2'}">
           <TextBlock Classes="group-title" Text="在线图片" />
+          <controls:SettingsRow Header="站点缩略图尺寸" Description="重新载入画廊列表后生效。">
+            <controls:SettingsRow.Action>
+              <ComboBox Width="148" ItemsSource="{Binding ResolutionChoices}" SelectedIndex="{Binding ResolutionChoice}" AutomationProperties.Name="站点缩略图尺寸" />
+            </controls:SettingsRow.Action>
+          </controls:SettingsRow>
+          <CheckBox Content="修正匹配站点哈希的缩略图链接" IsChecked="{Binding FixThumbnail}" />
           <controls:SettingsRow Header="显示中文标签翻译" Description="在标签列表中显示 EhTagTranslation 的中文名。">
             <controls:SettingsRow.Action>
               <ToggleSwitch IsChecked="{Binding ShowTagTranslations}" OnContent="" OffContent=""
@@ -490,6 +546,20 @@
         <!-- ============================================================ 维护 -->
         <StackPanel Spacing="4" IsVisible="{Binding SelectedCategoryIndex, Converter={StaticResource IndexMatch}, ConverterParameter='6'}">
           <TextBlock Classes="group-title" Text="数据" />
+          <Expander Header="启动保护与屏幕捕获" HorizontalAlignment="Stretch">
+            <StackPanel Spacing="8" IsEnabled="{Binding !CheckingPin}">
+              <CheckBox Content="请求 Windows 排除主窗口屏幕捕获" IsChecked="{Binding PreventCapture}" />
+              <SelectableTextBlock Classes="caption" TextWrapping="Wrap" Text="启动码仅用于遮挡界面，不加密文件。请记住启动码。屏幕捕获限制取决于系统和捕获工具。" />
+              <TextBox x:Name="OldPin" IsVisible="{Binding PinEnabled}" PasswordChar="●" MaxLength="32" PlaceholderText="原启动码" />
+              <TextBox x:Name="NextPin" PasswordChar="●" MaxLength="32" PlaceholderText="新启动码，6 至 32 位数字" />
+              <TextBox x:Name="RepeatPin" PasswordChar="●" MaxLength="32" PlaceholderText="再次输入新启动码" />
+              <WrapPanel Classes="actions">
+                <Button Content="设置启动码" Click="OnChangePin" />
+                <Button Content="停用启动码" IsVisible="{Binding PinEnabled}" Click="OnRemovePin" />
+              </WrapPanel>
+              <SelectableTextBlock Text="{Binding PrivacyMessage}" TextWrapping="Wrap" />
+            </StackPanel>
+          </Expander>
           <controls:SettingsRow Header="数据目录" Description="{Binding DataDirectory}">
             <controls:SettingsRow.Action>
               <Button Content="打开数据目录" Click="OnOpenDataDirectory" />

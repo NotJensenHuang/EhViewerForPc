@@ -328,6 +328,12 @@ public static class UiAuditService
         }
         missing.Add("欢迎和扫描中状态未模拟；实际网络提交和键盘辅助技术需另行验证。");
 
+        App.ApplyTheme(AppTheme.Black);
+        window.Width = 740;
+        window.Height = 600;
+        shell.Navigate("settings");
+        shell.Settings.SelectedCategoryIndex = 6;
+        await Capture("settings-maintenance", "black");
         // Extra boundary pass: compact rail (640-920) and the minimum height.
         foreach (var (extraWidth, extraHeight, extraName) in new[] { (800d, 760d, "compact"), (540d, 420d, "short") })
         {

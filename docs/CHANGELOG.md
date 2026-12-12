@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-12 账号资料、额度与隐私设置
+
+- `EhClient.Account.cs`、`EhParser.cs`、`EhUrls.cs` 读取论坛头像昵称、站点偏好、余额和事件，修复额度句式和站点地址，重置前复核身份及费用。
+- `SettingsPage.axaml`、`SettingsViewModel.Account.cs` 增加 Cookie 复制确认、侧栏背景、缩略图尺寸与修正、站点事件开关及独立直连选项。
+- `MainWindow.Privacy.cs`、`Theme.axaml` 增加启动口令、Windows 捕获保护和纯黑主题。
+
 ## 2026-12-12 压缩包与图片目录导入、种子保存状态
 
 - `ComicImport.cs`、`DownloadManager.Import.cs`、`Directory.Packages.props` 加入 SharpCompress，按流读取压缩包并限制大小、文件数和路径，独立目录完成后登记队列。

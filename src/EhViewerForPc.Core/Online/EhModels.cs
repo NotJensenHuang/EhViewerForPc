@@ -263,6 +263,7 @@ public sealed record EhFavoriteGroup(string Name, int Count);
 /// <summary>A parsed gallery listing (front page, search, favorites, …).</summary>
 public sealed class EhGalleryListPage
 {
+    public string SiteEvent { get; set; } = "";
     public IReadOnlyList<EhFavoriteGroup> FavoriteGroups { get; internal set; } = [];
     public string FavoriteOrder { get; internal set; } = "";
     /// <summary>Gets or sets the final response URL, including an image-search session URL.</summary>

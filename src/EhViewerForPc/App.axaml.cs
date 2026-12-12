@@ -202,12 +202,15 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
+    public static ThemeVariant BlackTheme { get; } = new("Black", ThemeVariant.Dark);
+
     public static void ApplyTheme(AppTheme theme)
     {
         if (Current is null) return;
         Current.RequestedThemeVariant = theme switch
         {
             AppTheme.Dark => ThemeVariant.Dark,
+            AppTheme.Black => BlackTheme,
             AppTheme.Light => ThemeVariant.Light,
             _ => ThemeVariant.Default,
         };

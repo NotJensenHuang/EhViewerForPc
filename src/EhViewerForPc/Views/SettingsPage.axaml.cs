@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Input.Platform;
 using EhViewerForPc.ViewModels;
 
 namespace EhViewerForPc.Views;
@@ -39,7 +40,55 @@ public partial class SettingsPage : UserControl
         viewModel.RefreshCacheUsage();
     }
 
-    private void OnUnloaded(object? sender, RoutedEventArgs e) => Unhook();
+    private void OnUnloaded(object? sender, RoutedEventArgs e)
+    {
+        if (_hooked != null)
+        {
+            _hooked.ShowCookieNotice = false;
+            _hooked.ConfirmResetQuota = false;
+        }
+        OldPin.Text = NextPin.Text = RepeatPin.Text = "";
+        Unhook();
+    }
+
+    private async void OnCopySession(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel vm || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        string value = vm.ConsumeConfirmedCookie();
+        if (value.Length == 0) return;
+        try
+        {
+            await clipboard.SetTextAsync(value);
+            vm.AccountMessage = "已复制，请在使用后清除剪贴板及其历史";
+        }
+        catch (Exception) { vm.AccountMessage = "剪贴板不可用"; }
+    }
+
+    private async void OnPickSidebar(object? sender, RoutedEventArgs e)
+    {
+        if (_hooked == null || TopLevel.GetTopLevel(this)?.StorageProvider is not { } provider) return;
+        try
+        {
+            using var file = (await provider.OpenFilePickerAsync(new() { Title = "选择侧栏背景", FileTypeFilter = [FilePickerFileTypes.ImageAll] })).FirstOrDefault();
+            if (file?.TryGetLocalPath() is { } path && _hooked != null) _hooked.SidebarBackground = path;
+        }
+        catch (Exception error) { if (_hooked != null) _hooked.PrivacyMessage = error.Message; }
+    }
+
+    private void OnClearSidebar(object? sender, RoutedEventArgs e)
+    {
+        if (_hooked != null) _hooked.SidebarBackground = "";
+    }
+
+    private async void OnChangePin(object? sender, RoutedEventArgs e) => await ChangePinAsync(false);
+    private async void OnRemovePin(object? sender, RoutedEventArgs e) => await ChangePinAsync(true);
+    private async Task ChangePinAsync(bool disable)
+    {
+        if (_hooked == null) return;
+        var operation = _hooked.ChangePinAsync(OldPin.Text ?? "", NextPin.Text ?? "", RepeatPin.Text ?? "", disable);
+        OldPin.Text = NextPin.Text = RepeatPin.Text = "";
+        await operation;
+    }
 
     private void Unhook()
     {

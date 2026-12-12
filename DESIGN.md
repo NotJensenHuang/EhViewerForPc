@@ -123,6 +123,8 @@ components:
 
 ## Reader and Search States
 
+- The account page separates read-only profile and quota data from confirmed session copying and paid resets. The black theme inherits dark controls. Keep startup protection within the main window.
+
 - Label import actions with their destination and opening behavior. Keep the source archive available for recovery, and separate torrent save, retry and reveal actions.
 
 - Keep both online layouts in the shared card template. Place the compact options and removable tag selection above the list, limit the header height and keep results scrollable. Clipboard prompts expose only the gallery number.

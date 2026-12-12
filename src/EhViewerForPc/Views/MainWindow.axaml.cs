@@ -112,6 +112,14 @@ public partial class MainWindow : Window
     {
         _shell = shell;
         DataContext = shell;
+        UnlockedContent.IsVisible = !shell.Settings.PinEnabled;
+        StartupGuard.IsVisible = shell.Settings.PinEnabled;
+        shell.Settings.PropertyChanged += OnPrivacyChanged;
+        Opened += (_, _) =>
+        {
+            ApplyWindowProtection();
+            if (StartupGuard.IsVisible) StartupCode.Focus();
+        };
 
         AppSettings settings = AppServices.Current.Settings;
         Activated += OnClipboardActivation;
@@ -269,6 +277,7 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
+        if (StartupGuard.IsVisible) return;
         bool control = (e.KeyModifiers & (OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)) != 0;
         if (e.Key == Key.Right && e.KeyModifiers.HasFlag(KeyModifiers.Alt))
         {
@@ -643,7 +652,7 @@ public partial class MainWindow : Window
 
     private async void OnClipboardActivation(object? sender, EventArgs e)
     {
-        if (_closing || _shell?.Online.CheckClipboard != true || Clipboard == null || ActiveReader != null) return;
+        if (_closing || StartupGuard.IsVisible || _shell?.Online.CheckClipboard != true || Clipboard == null || ActiveReader != null) return;
         try
         {
             string? value = (await Clipboard.TryGetTextAsync())?.Trim();
@@ -720,6 +729,7 @@ public partial class MainWindow : Window
         if (_shell is not null)
         {
             _shell.NavigationRequested -= OnNavigationRequested;
+            _shell.Settings.PropertyChanged -= OnPrivacyChanged;
             _shell.MyTagsRequested -= OnMyTagsRequested;
             _shell.BookmarksRequested -= OnBookmarksRequested;
             _shell.BookmarksDismissRequested -= OnBookmarksDismissRequested;

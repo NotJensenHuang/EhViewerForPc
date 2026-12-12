@@ -22,6 +22,26 @@ public static class EhUrls
     /// <summary>Account home page; carries the current Image Limits reading.</summary>
     public static string HomePage(EhSite site) => Base(site) + "/home.php";
 
+    public static string AdjustThumbnail(string url, int size, bool fixHost)
+    {
+        if ((!fixHost && size is not (250 or 300)) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Scheme != "https" || uri.UserInfo.Length > 0 || !uri.IsDefaultPort ||
+            !(uri.Host is "ehgt.org" or "exhentai.org" or "e-hentai.org" or "s.exhentai.org" ||
+              uri.Host.EndsWith(".ehgt.org", StringComparison.Ordinal))) return url;
+        var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 3 || parts[^3].Length != 2 || parts[^2].Length != 2 ||
+            !parts[^1].StartsWith(parts[^3] + parts[^2], StringComparison.OrdinalIgnoreCase)) return url;
+        string file = parts[^1];
+        int dot = file.LastIndexOf('.');
+        int underscore = file.LastIndexOf('_');
+        if (size is 250 or 300 && underscore > 0 && dot > underscore + 1 &&
+            int.TryParse(file.AsSpan(underscore + 1, dot - underscore - 1), out _))
+            file = file[..(underscore + 1)] + size + file[dot..];
+        if (fixHost) return $"https://ehgt.org/{parts[^3]}/{parts[^2]}/{file}";
+        if (file == parts[^1]) return url;
+        return uri.GetLeftPart(UriPartial.Authority) + uri.AbsolutePath[..^parts[^1].Length] + file + uri.Query;
+    }
+
     public static string Popular(EhSite site, int page) =>
         Base(site) + "/popular" + (page > 0 ? "?page=" + page : string.Empty);
 

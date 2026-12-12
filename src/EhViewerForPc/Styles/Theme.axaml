@@ -1,8 +1,15 @@
 <Styles xmlns="https://github.com/avaloniaui"
+        xmlns:app="using:EhViewerForPc"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Styles.Resources>
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="{x:Static app:App.BlackTheme}">
+          <SolidColorBrush x:Key="AppBgBrush" Color="#000000" />
+          <SolidColorBrush x:Key="AppBgAltBrush" Color="#000000" />
+          <SolidColorBrush x:Key="AppSurfaceBrush" Color="#000000" />
+          <SolidColorBrush x:Key="AppCardBrush" Color="#101010" />
+        </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="AppBgBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
           <SolidColorBrush x:Key="AppBgAltBrush" Color="{DynamicResource SolidBackgroundFillColorSecondary}" />

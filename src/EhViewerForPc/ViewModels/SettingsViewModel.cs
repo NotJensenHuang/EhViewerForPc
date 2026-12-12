@@ -283,7 +283,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>The shell opens the browser login window; settings never own windows.</summary>
     public event EventHandler? WebLoginRequested;
 
-    public string[] ThemeLabels { get; } = ["跟随系统", "深色", "浅色"];
+    public string[] ThemeLabels { get; } = ["跟随系统", "深色", "浅色", "纯黑"];
     public string[] ModeLabels { get; } = ["单页", "纵向连续", "横向连续"];
     public string[] FitLabels { get; } = ["适应页面", "适应宽度", "适应高度", "原始大小", "固定比例"];
     public string[] BackgroundLabels { get; } = ["黑色", "深灰", "灰色", "白色"];
@@ -327,7 +327,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _themeIndex;
         set
         {
-            if (!SetProperty(ref _themeIndex, Math.Clamp(value, 0, 2))) return;
+            if (!SetProperty(ref _themeIndex, Math.Clamp(value, 0, 3))) return;
             App.ApplyTheme((AppTheme)_themeIndex);
         }
     }
@@ -452,6 +452,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public void RefreshAccount()
     {
+        ClearAccountPreview();
         OnPropertyChanged(nameof(IsSignedIn));
         if (!AccountBusy) AccountStatus = IsSignedIn ? "账号已登录，登录状态已保存。" : "未登录，可通过网页登录或导入 Cookie 登录。";
         OnPropertyChanged(nameof(AccountUserText));
@@ -692,11 +693,14 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _useDoh = network.DnsOverHttps;
         _dohEndpoint = network.DohEndpoint;
         _hostsOverride = network.HostsOverride;
+        DirectEh = network.DirectEHAddresses;
+        DirectEx = network.DirectExAddresses;
+        DirectNoSni = network.DirectTryWithoutSni;
     }
 
     private string NetworkSnapshot() => string.Join("|",
         _proxyModeIndex, _proxyHost, _proxyPort, _proxyUserName, _proxyPassword,
-        _proxyForImages, _useDoh, _dohEndpoint, _hostsOverride);
+        _proxyForImages, _useDoh, _dohEndpoint, _hostsOverride, DirectEh, DirectEx, DirectNoSni);
 
     [RelayCommand]
     private void ApplyNetwork()
@@ -743,6 +747,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         network.DnsOverHttps = UseDoh;
         network.DohEndpoint = DohEndpoint.Trim();
         network.HostsOverride = HostsOverride;
+        network.DirectEHAddresses = DirectEh;
+        network.DirectExAddresses = DirectEx;
+        network.DirectTryWithoutSni = DirectNoSni;
         network.Normalize();
 
         string snapshot = NetworkSnapshot();
@@ -1191,7 +1198,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = Core.Online.EhUrls.Base(_services.Online.Site) + "uconfig.php",
+                FileName = Core.Online.EhUrls.Home(_services.Online.Site) + "uconfig.php",
                 UseShellExecute = true,
             });
         }
@@ -1440,6 +1447,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (_accountLifetime.IsCancellationRequested) return;
+        _accountLifetime.Cancel();
+        _accountLifetime.Dispose();
         _services.GalleryPreferencesChanged -= OnGalleryPreferencesChanged;
     }
 }

@@ -43,7 +43,7 @@ public static partial class EhParser
     [GeneratedRegex(@"nl\('([^']+)'\)", RegexOptions.CultureInvariant)]
     private static partial Regex NlKeyRegex();
 
-    [GeneratedRegex(@"([0-9][0-9,]*)\s*/\s*([0-9][0-9,]*)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"([0-9][0-9,]*)\s*(?:/|towards (?:your account |a )limit of)\s*([0-9][0-9,]*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex ImageLimitPairRegex();
 
     [GeneratedRegex(@"<option[^>]*value\s*=\s*""(?<slot>[0-9]+)""[^>]*selected", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -92,6 +92,7 @@ public static partial class EhParser
     {
         var page = new EhGalleryListPage { PageIndex = pageIndex };
         HtmlNode document = HtmlLite.Parse(html);
+        page.SiteEvent = Clean(document.FirstDescendantById("eventpane")?.InnerText);
         if (html.Contains("favcat=", StringComparison.OrdinalIgnoreCase)) ParseFavoriteGroups(document, page);
 
         var seen = new HashSet<long>();

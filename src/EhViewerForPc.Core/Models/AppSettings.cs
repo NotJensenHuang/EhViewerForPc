@@ -9,6 +9,7 @@ public enum AppTheme
     System = 0,
     Dark = 1,
     Light = 2,
+    Black = 3,
 }
 
 public enum ProxyMode
@@ -170,6 +171,9 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; } = true;
     public string? LastOpenedStableId { get; set; }
     public bool ShowChromeInReader { get; set; } = true;
+    public bool ExcludeWindowFromCapture { get; set; }
+    public string StartupPinHash { get; set; } = "";
+    public string SidebarBackground { get; set; } = "";
     public string? LastScanCompletedUtc { get; set; }
 
     public AppSettings Normalize()
@@ -384,6 +388,9 @@ public sealed class AccountSettings
 /// <summary>Proxy / DNS configuration shared by browsing, covers and downloads.</summary>
 public sealed class NetworkSettings
 {
+    public bool DirectEHAddresses { get; set; } = true;
+    public bool DirectExAddresses { get; set; } = true;
+    public bool DirectTryWithoutSni { get; set; } = true;
     public ProxyMode ProxyMode { get; set; } = ProxyMode.Auto;
     public string ProxyHost { get; set; } = string.Empty;
     public int ProxyPort { get; set; }
@@ -425,6 +432,9 @@ public sealed class NetworkSettings
 /// </summary>
 public sealed class OnlineSettings
 {
+    public bool ShowSiteEvents { get; set; } = true;
+    public bool FixThumbnailUrl { get; set; }
+    public int ThumbnailResolution { get; set; }
     public int StartTab { get; set; }
     public int CardSize { get; set; } = 1;
     public int DetailSize { get; set; } = 1;

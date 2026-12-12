@@ -677,6 +677,12 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
             _favoriteSite = _host.Site;
         }
         UpdateFavoriteGroups(page);
+        if (_services.Settings.Online.ShowSiteEvents && _services.Online.IsSignedIn && page.SiteEvent.Length > 0 &&
+            page.SiteEvent != _lastEvent)
+        {
+            _lastEvent = page.SiteEvent;
+            _host.Notify(page.SiteEvent.Length <= 300 ? page.SiteEvent : page.SiteEvent[..300] + "…");
+        }
         _loadedUrls.Add(url);
         int before = Items.Count;
         foreach (EhGallerySummary summary in page.Items)
@@ -706,6 +712,8 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     /// <summary>Reloads the first page; used after sign-in or a site switch.</summary>
     public Task ReloadAsync() => LoadAsync(reset: true);
+
+    private string _lastEvent = "";
 
     [RelayCommand]
     private async Task RefreshAsync() => await LoadAsync(reset: true);

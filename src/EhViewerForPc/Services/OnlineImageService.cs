@@ -62,6 +62,12 @@ public sealed class OnlineImageService
     /// the listing fetched even when the URL is missing or has expired.</summary>
     public IImageRequest CreateThumbnailRequest(string url, string? identity = null, EhSite? site = null)
     {
+        string adjusted = EhUrls.AdjustThumbnail(url, _settings.Online.ThumbnailResolution, _settings.Online.FixThumbnailUrl);
+        if (adjusted != url)
+        {
+            url = adjusted;
+            identity = null;
+        }
         string key = identity is { Length: > 0 } ? identity : url;
         if (string.IsNullOrWhiteSpace(key)) return NullImageRequest.Instance;
 

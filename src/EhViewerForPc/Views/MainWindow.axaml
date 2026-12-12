@@ -8,6 +8,7 @@
         Background="{DynamicResource AppBgBrush}" WindowStartupLocation="CenterScreen"
         WindowDecorations="Full" ExtendClientAreaToDecorationsHint="False">
   <Grid Background="{DynamicResource AppBgBrush}">
+    <Grid x:Name="UnlockedContent">
     <ui:FANavigationView x:Name="Navigation" PaneTitle="EhViewer for PC"
                          PaneDisplayMode="Auto" OpenPaneLength="224" CompactPaneLength="48"
                          ExpandedModeThresholdWidth="920" CompactModeThresholdWidth="640"
@@ -167,11 +168,20 @@
     <Border x:Name="AccountBar" VerticalAlignment="Bottom" HorizontalAlignment="Left"
             MinHeight="40" Background="Transparent" IsVisible="False" Padding="16,5"
             IsEnabled="{Binding !Settings.IsSaving}">
+      <Grid>
+      <controls:AsyncImage Source="{Binding Settings.SidebarImage}" Stretch="UniformToFill" Opacity="0.24" IsHitTestVisible="False" />
       <Grid x:Name="AccountRow" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
             ColumnSpacing="8" VerticalAlignment="Center">
-        <SelectableTextBlock Grid.Row="0" Grid.Column="0" Text="{Binding AccountLabel}" Classes="caption" MaxLines="1"
-                             VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                             ToolTip.Tip="{Binding AccountDetail}" />
+        <Grid ColumnDefinitions="Auto,*">
+          <controls:AsyncImage Source="{Binding Settings.ProfileAvatar}" Width="24" Height="24" Margin="0,0,6,0"
+                               Stretch="Uniform" IsVisible="{Binding !!Settings.ProfileAvatar}" />
+          <SelectableTextBlock Grid.Column="1" Text="{Binding AccountLabel}" Classes="caption" MaxLines="1"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               IsVisible="{Binding !Settings.ProfileName.Length}" ToolTip.Tip="{Binding AccountDetail}" />
+          <SelectableTextBlock Grid.Column="1" Text="{Binding Settings.ProfileName}" Classes="caption" MaxLines="1"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               IsVisible="{Binding !!Settings.ProfileName.Length}" ToolTip.Tip="{Binding AccountDetail}" />
+        </Grid>
         <!-- 图片额度单独一行：放在账号同一行时，侧栏变窄会先截掉尾部的额度数字。
              整行就是刷新按钮，展开态与折叠浮出都有同一个入口。
              按钮只对齐首行；跨两行居中会让未登录时的单行文字看起来上浮。 -->
@@ -191,6 +201,7 @@
         <Button Grid.Row="0" Grid.Column="1" Content="退出" Classes="ghost" FontSize="12"
                 Padding="8,2" MinHeight="26" VerticalAlignment="Center"
                 Command="{Binding SignOutCommand}" IsVisible="{Binding IsSignedIn}" />
+      </Grid>
       </Grid>
     </Border>
 
@@ -238,5 +249,12 @@
     </Border>
     <!-- 顶端的全局进度条已移除：列表页自己在内容区顶部显示加载条，
          避免窗口最上方压着一条永远走不完的线（见 OnlineFeedPage.ShowBusyBar）。 -->
+    </Grid>
+    <StackPanel x:Name="StartupGuard" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Width="310" Spacing="12">
+      <TextBlock Text="EhViewer for PC" FontWeight="SemiBold" FontSize="20" />
+      <TextBox x:Name="StartupCode" PasswordChar="●" MaxLength="32" PlaceholderText="请输入启动码" KeyDown="OnCodeKey" />
+      <Button Content="解锁" Classes="accent" Click="OnUnlock" />
+      <SelectableTextBlock x:Name="UnlockMessage" TextWrapping="Wrap" />
+    </StackPanel>
   </Grid>
 </Window>

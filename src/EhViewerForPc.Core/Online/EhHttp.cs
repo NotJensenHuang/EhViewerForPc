@@ -343,7 +343,7 @@ public static class EhHttp
         if (direct || doh || hosts.Count > 0)
         {
             var resolver = new HostResolver(
-                doh ? network.DohEndpoint : null, hosts, direct, log, upstreamHosts);
+                doh ? network.DohEndpoint : null, hosts, direct, log, upstreamHosts, network);
             handler.ConnectCallback = resolver.ConnectAsync;
             return new ResolverHandler(handler, resolver);
         }
@@ -581,6 +581,9 @@ public static class EhHttp
         private readonly string? _dohEndpoint;
         private readonly Dictionary<string, IPAddress[]> _hosts;
         private readonly bool _direct;
+        private readonly bool _ehAddresses;
+        private readonly bool _exAddresses;
+        private readonly bool _omitSni;
         private readonly UpstreamHostsService? _upstreamHosts;
         private readonly Action<string>? _log;
         private readonly Dictionary<string, (IPAddress[] Addresses, DateTime Expires)> _cache =
@@ -591,8 +594,11 @@ public static class EhHttp
 
         public HostResolver(
             string? dohEndpoint, Dictionary<string, IPAddress[]> hosts, bool direct, Action<string>? log,
-            UpstreamHostsService? upstreamHosts)
+            UpstreamHostsService? upstreamHosts, NetworkSettings? options = null)
         {
+            _ehAddresses = options?.DirectEHAddresses ?? true;
+            _exAddresses = options?.DirectExAddresses ?? true;
+            _omitSni = options?.DirectTryWithoutSni ?? true;
             _dohEndpoint = dohEndpoint;
             _hosts = hosts;
             _direct = direct;
@@ -623,7 +629,9 @@ public static class EhHttp
             DnsEndPoint endpoint = context.DnsEndPoint;
             HttpRequestMessage request = context.InitialRequestMessage;
             string host = endpoint.Host.TrimEnd('.');
-            if (_direct && request.RequestUri?.Scheme == Uri.UriSchemeHttps &&
+            if (_direct && (_ehAddresses || !host.EndsWith("e-hentai.org", StringComparison.OrdinalIgnoreCase)) &&
+                (_exAddresses || !host.EndsWith("exhentai.org", StringComparison.OrdinalIgnoreCase)) &&
+                request.RequestUri?.Scheme == Uri.UriSchemeHttps &&
                 request.Headers.Host is null &&
                 request.Version.Major == 1 && request.VersionPolicy != HttpVersionPolicy.RequestVersionOrHigher &&
                 EhDirectHosts.Addresses.TryGetValue(host, out IPAddress[]? builtIn))
@@ -781,6 +789,7 @@ public static class EhHttp
         private async ValueTask<Stream> ConnectAddressTlsWithFallbackAsync(
             IPAddress address, DnsEndPoint endpoint, CancellationToken token)
         {
+            if (!_omitSni) return await ConnectAndRememberTlsAsync(address, endpoint, false, token).ConfigureAwait(false);
             try
             {
                 return await ConnectAndRememberTlsAsync(address, endpoint, omitSni: true, token).ConfigureAwait(false);
