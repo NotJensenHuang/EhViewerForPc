@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-11T16:37:57+00:00",
+  "generatedAt": "2026-12-12T03:00:37+00:00",
   "title": "Design System: EhViewer for PC",
   "extensions": {
     "breakpoints": [
@@ -181,7 +181,7 @@
       "name": "Search field",
       "kind": "input",
       "description": "标准搜索输入保留原生焦点状态；预览使用浏览器系统控件颜色。",
-      "html": "<input class=\"ds-search\" placeholder=\"搜索关键词、标签或 GID\" aria-label=\"搜索\" />",
+      "html": "<input class=\"ds-search\" placeholder=\"搜索关键词、标签、GID 或画廊链接\" aria-label=\"搜索\" />",
       "css": ".ds-search{font-family:Segoe UI Variable,Segoe UI,Microsoft YaHei UI,sans-serif;font-size:13px;color:FieldText;background:Field;border:1px solid GrayText;border-radius:4px;padding:6px 10px;width:280px}.ds-search:hover{border-color:ButtonText}.ds-search:focus-visible{outline:2px solid Highlight;outline-offset:1px}"
     },
     {
@@ -196,8 +196,8 @@
       "name": "Gallery card",
       "kind": "card",
       "refersTo": "gallery-card",
-      "description": "应用卡片使用小圆角、细边框与封面主导布局；实际颜色来自 Fluent 主题。",
-      "html": "<button class=\"ds-card\"><span class=\"ds-cover\"></span><span>画廊标题</span><small>76 页</small></button>",
+      "description": "在线画廊卡片以封面为主，标题下单独显示评分和本地状态。",
+      "html": "<button class=\"ds-card\"><span class=\"ds-cover\"></span><span>画廊标题</span><small>评分 4.50 · 已在本地</small><small>76 页</small></button>",
       "css": ".ds-card{font-family:Segoe UI Variable,Segoe UI,Microsoft YaHei UI,sans-serif;font-size:13px;display:grid;gap:8px;width:180px;padding:10px;text-align:left;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px}.ds-cover{height:180px;background:ButtonFace;border-radius:8px}.ds-card small{font-size:12px}.ds-card:hover{border-color:#FF6B81}.ds-card:focus-visible{outline:2px solid Highlight;outline-offset:2px}"
     },
     {
