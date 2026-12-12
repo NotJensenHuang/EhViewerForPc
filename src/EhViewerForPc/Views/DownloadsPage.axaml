@@ -8,17 +8,110 @@
              x:DataType="vm:DownloadsViewModel">
   <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
     <StackPanel Grid.Row="0" Spacing="10" Margin="24,16,24,10">
-      <SelectableTextBlock HorizontalAlignment="Left" Text="{Binding RootPathDisplay}" Classes="caption"
+      <SelectableTextBlock HorizontalAlignment="Left" Text="{Binding RootPathDisplay}" Classes="caption" IsVisible="{Binding !Managing}"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RootPathDisplay}" />
       <WrapPanel Orientation="Horizontal" Classes="actions">
-        <Button Content="全部开始" Classes="accent" Command="{Binding StartAllCommand}" />
-        <Button Content="全部暂停" Command="{Binding PauseAllCommand}" />
-        <Button Content="清除已完成" Command="{Binding ClearFinishedCommand}" />
-        <Button Content="打开目录" Command="{Binding OpenRootCommand}" />
+        <Button Content="{Binding ManagementButton}" Command="{Binding ToggleManagementCommand}" IsEnabled="{Binding QueueEnabled}" />
+        <Button Content="全部开始" Classes="accent" Command="{Binding StartAllCommand}" IsVisible="{Binding !Managing}" />
+        <Button Content="全部暂停" Command="{Binding PauseAllCommand}" IsVisible="{Binding !Managing}" />
+        <Button Content="清除已完成" Command="{Binding ClearFinishedCommand}" IsVisible="{Binding !Managing}" />
+        <Button Content="打开目录" Command="{Binding OpenRootCommand}" IsVisible="{Binding !Managing}" />
+        <Button Content="分组与选项" Command="{Binding ToggleQueueOptionsCommand}" IsVisible="{Binding Managing}" />
+        <TextBlock Text="{Binding QueueCount}" IsVisible="{Binding Managing}" VerticalAlignment="Center" />
       </WrapPanel>
     </StackPanel>
 
-    <TabControl Grid.Row="1" Margin="24,0,24,10">
+    <Grid Grid.Row="1" RowDefinitions="Auto,*" Margin="24,0,24,8" IsVisible="{Binding Managing}">
+      <ScrollViewer MaxHeight="190" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="4" Margin="0,0,10,6">
+          <StackPanel IsEnabled="{Binding QueueEnabled}" IsVisible="{Binding !ConfirmingQueue}">
+            <WrapPanel Classes="actions">
+              <TextBox Width="216" Text="{Binding QueueQuery}" PlaceholderText="标题、编号、多个标签" KeyDown="OnQueueKeyDown" Margin="0,0,8,6" />
+              <Button Content="搜索" Command="{Binding ApplyQueueQueryCommand}" />
+              <ComboBox Width="128" ItemsSource="{Binding QueueLabels}" SelectedItem="{Binding FilterLabel}" AutomationProperties.Name="下载分组" />
+              <ComboBox Width="128" ItemsSource="{Binding QueueStates}" SelectedIndex="{Binding QueueState}" AutomationProperties.Name="任务状态" />
+              <Button Content="随机阅读" Command="{Binding RandomQueueCommand}" />
+            </WrapPanel>
+            <WrapPanel Classes="actions">
+              <Button Content="全选 / 清空" Command="{Binding SelectQueueCommand}" ToolTip.Tip="包括其他分页中符合当前筛选的任务" />
+              <Button Content="暂停选中" Command="{Binding EditQueueCommand}" CommandParameter="Pause" />
+              <Button Content="继续选中" Command="{Binding EditQueueCommand}" CommandParameter="Resume" />
+              <Button Content="移除选中" Command="{Binding EditQueueCommand}" CommandParameter="Remove" />
+              <Button Content="上一页" Command="{Binding PreviousQueuePageCommand}" IsVisible="{Binding Paginate}" />
+              <Button Content="下一页" Command="{Binding NextQueuePageCommand}" IsVisible="{Binding Paginate}" />
+            </WrapPanel>
+            <StackPanel IsVisible="{Binding ShowQueueOptions}" Spacing="4">
+              <WrapPanel Classes="actions">
+                <ComboBox Width="128" ItemsSource="{Binding QueueCategories}" SelectedIndex="{Binding QueueCategory}" AutomationProperties.Name="画廊分类" />
+                <ComboBox Width="128" ItemsSource="{Binding QueueSorts}" SelectedIndex="{Binding QueueSort}" AutomationProperties.Name="任务排序" />
+                <CheckBox Content="倒序显示" IsChecked="{Binding Descending}" Margin="0,0,12,4" />
+                <CheckBox Content="每页 50 项" IsChecked="{Binding Paginate}" />
+              </WrapPanel>
+              <WrapPanel Classes="actions">
+                <TextBox Text="{Binding NewLabel}" PlaceholderText="分组名，留空移出分组" MaxLength="80" Width="210" Margin="0,0,8,6" />
+                <Button Content="移动选中" Command="{Binding EditQueueCommand}" CommandParameter="SetLabel" />
+                <Button Content="新建分组" Command="{Binding EditQueueCommand}" CommandParameter="Create" />
+                <Button Content="重命名当前组" Command="{Binding EditQueueCommand}" CommandParameter="Rename" />
+                <Button Content="删除当前组" Command="{Binding EditQueueCommand}" CommandParameter="DeleteLabel" />
+              </WrapPanel>
+              <WrapPanel Classes="actions">
+                <TextBlock Text="单页下载超时" VerticalAlignment="Center" Margin="0,0,8,6" />
+                <ComboBox Width="152" ItemsSource="{Binding TimeoutChoices}" SelectedIndex="{Binding TimeoutIndex}" AutomationProperties.Name="单页下载超时" />
+                <CheckBox Content="从队尾开始下载" IsChecked="{Binding ReverseOrder}" />
+                <CheckBox Content="在线阅读时保存已加载页到下载目录" IsChecked="{Binding SaveReadPages}" />
+              </WrapPanel>
+              <WrapPanel Classes="actions">
+                <Button Content="从下载目录恢复" Command="{Binding EditQueueCommand}" CommandParameter="Restore" />
+                <Button Content="检查重复与异常副本" Command="{Binding CheckCopiesCommand}" />
+                <Button Content="重置全部下载阅读进度" Command="{Binding EditQueueCommand}" CommandParameter="ResetAll" />
+              </WrapPanel>
+            </StackPanel>
+          </StackPanel>
+          <StackPanel IsVisible="{Binding !!Issues.Length}" Spacing="4">
+            <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Issues}" SelectedItem="{Binding SelectedIssue}" PlaceholderText="选择要核对的副本" />
+            <Button Content="核对并删除此副本…" Command="{Binding ReviewCopyCommand}" IsEnabled="{Binding !!SelectedIssue}" />
+          </StackPanel>
+          <controls:LocalCopyDeletionView DataContext="{Binding QueueDeletion}" />
+          <StackPanel IsVisible="{Binding ConfirmingQueue}" Spacing="6">
+            <SelectableTextBlock Text="{Binding QueueConfirm}" TextWrapping="Wrap" />
+            <WrapPanel Classes="actions">
+              <Button Content="确认" Command="{Binding ConfirmQueueCommand}" />
+              <Button Content="取消" Command="{Binding CancelQueueCommand}" />
+            </WrapPanel>
+          </StackPanel>
+          <SelectableTextBlock Text="{Binding QueueResult}" TextWrapping="Wrap" Classes="caption" IsVisible="{Binding !!QueueResult.Length}" />
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer Grid.Row="1" IsEnabled="{Binding QueueEnabled}" VerticalScrollBarVisibility="Auto">
+        <ir:ItemsRepeater ItemsSource="{Binding VisibleQueue}">
+          <ir:ItemsRepeater.Layout><layout:StackLayout /></ir:ItemsRepeater.Layout>
+          <ir:ItemsRepeater.ItemTemplate>
+            <DataTemplate x:DataType="vm:QueueRow">
+              <Border Classes="row" Margin="0,0,0,8">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                  <CheckBox IsChecked="{Binding Marked}" AutomationProperties.Name="{Binding Title}" />
+                  <StackPanel Grid.Column="1" Spacing="4" ToolTip.Tip="{Binding Folder}">
+                    <SelectableTextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                    <SelectableTextBlock Text="{Binding Info}" Classes="caption" TextWrapping="Wrap" />
+                    <WrapPanel Classes="actions">
+                      <Button Content="阅读" Command="{Binding ReadCommand}" />
+                      <Button Content="同组" Command="{Binding ChooseLabelCommand}" />
+                      <Button Content="上移" Command="{Binding MoveUpCommand}" IsVisible="{Binding CanMove}" />
+                      <Button Content="下移" Command="{Binding MoveDownCommand}" IsVisible="{Binding CanMove}" />
+                    </WrapPanel>
+                  </StackPanel>
+                  <Border Grid.Column="2" Padding="10" Background="Transparent" Cursor="SizeAll" IsVisible="{Binding CanMove}"
+                          PointerPressed="OnDragStart" PointerReleased="OnDragEnd" PointerCaptureLost="OnDragLost" ToolTip.Tip="拖动调整队列顺序">
+                    <TextBlock Text="☰" VerticalAlignment="Center" />
+                  </Border>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ir:ItemsRepeater.ItemTemplate>
+        </ir:ItemsRepeater>
+      </ScrollViewer>
+    </Grid>
+    <TabControl Grid.Row="1" Margin="24,0,24,10" IsVisible="{Binding !Managing}">
       <TabItem><TabItem.Header><TextBlock Text="画廊下载" FontSize="14" /></TabItem.Header>
         <Grid RowDefinitions="Auto,*" RowSpacing="10">
           <StackPanel Spacing="8">

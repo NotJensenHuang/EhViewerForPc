@@ -917,7 +917,9 @@ public sealed partial class EhClient : IDisposable
         var seen = new HashSet<int>();
         for (int index = 0; index < 500; index++)
         {
-            EhPageList list = await GetPageListAsync(gid, token, index, cancellationToken, requestSite).ConfigureAwait(false);
+            EhPageList list;
+            try { list = await GetPageListAsync(gid, token, index, cancellationToken, requestSite).ConfigureAwait(false); }
+            catch (EhException error) when (error.Message == "页面列表为空" && IsSignedIn) { break; }
             foreach (EhPageRef page in list.Pages)
             {
                 if (seen.Add(page.Page)) pages.Add(page);
@@ -929,6 +931,21 @@ public sealed partial class EhClient : IDisposable
         }
 
         pages.Sort((a, b) => a.Page.CompareTo(b.Page));
+        if (IsSignedIn && (pages.Count == 0 || expectedCount > pages.Count || pages[^1].Page != pages.Count))
+        {
+            try
+            {
+                string viewer = await GetStringAsync($"{EhUrls.Base(requestSite)}/mpv/{gid}/{token}/",
+                    EhUrls.Detail(requestSite, gid, token), cancellationToken).ConfigureAwait(false);
+                var fallback = EhParser.ParseMultiPageTokens(viewer, requestSite, gid, expectedCount);
+                if (fallback.Count > 0 && pages.All(p => p.Page > 0 && p.Page <= fallback.Count && fallback[p.Page - 1].Hash == p.Hash))
+                    return fallback;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or EhException { QuotaExceeded: false })
+            {
+                _log?.Invoke("MPV: " + ex.GetType().Name);
+            }
+        }
         return pages;
     }
 

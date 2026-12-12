@@ -148,7 +148,16 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
             _byId.Remove(stale.Task.Id);
         }
 
+        int regular = 0, unavailable = 0;
+        foreach (var task in tasks)
+        {
+            if (!_byId.TryGetValue(task.Id, out var row)) continue;
+            var list = row.InUnavailable ? UnavailableTasks : Tasks;
+            int position = row.InUnavailable ? unavailable++ : regular++;
+            if (position < list.Count && list[position] != row) list.Move(list.IndexOf(row), position);
+        }
         ApplyArchive(_services.Downloads.Archive);
+        RefreshManagedQueue();
 
         RefreshStatus();
         _library.ApplyDownloadStates(tasks);
@@ -252,6 +261,11 @@ public sealed partial class DownloadsViewModel : ObservableObject, IDisposable
                     QueueLibraryUpdate(changed);
                 }
                 RefreshStatus();
+                if (Managing)
+                {
+                    if (QueueState != 0 || QueueSort == 5) RefreshManagedQueue();
+                    else foreach (var row in VisibleQueue) row.Refresh();
+                }
                 _library.ApplyDownloadStates(_services.Downloads.Tasks);
             }, DispatcherPriority.Background);
         });

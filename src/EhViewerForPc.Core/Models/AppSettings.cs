@@ -472,6 +472,10 @@ public sealed class DownloadSettings
 
     /// <summary>Label → sub folder, mirroring E-Hentai's favorite-style grouping.</summary>
     public string DefaultLabel { get; set; } = string.Empty;
+    public int PageTimeoutSeconds { get; set; }
+    public bool ReverseOrder { get; set; }
+    public bool Paginate { get; set; }
+    public bool SaveReadPages { get; set; }
 
     public int MaxConcurrentTasks { get; set; } = 2;
     public int MaxConcurrentPages { get; set; } = 2;
@@ -487,6 +491,7 @@ public sealed class DownloadSettings
     {
         RootPath = RootPath?.Trim() ?? string.Empty;
         DefaultLabel = DefaultLabel?.Trim() ?? string.Empty;
+        PageTimeoutSeconds = Math.Clamp(PageTimeoutSeconds, 0, 600);
         MaxConcurrentTasks = Math.Clamp(MaxConcurrentTasks, 1, 8);
         MaxConcurrentPages = Math.Clamp(MaxConcurrentPages, 1, 8);
     }

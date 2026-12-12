@@ -6,6 +6,16 @@ namespace EhViewerForPc.Core.Tests;
 public sealed class OnlineManagementTests
 {
     [Fact]
+    public void MpvUsesOnlyAnEntireValidKeyListInPageOrder()
+    {
+        const string html = """<script>var imagelist = [{"k":"aaa"},{"k":"bbb"}];</script>""";
+        var pages = EhParser.ParseMultiPageTokens(html, EhSite.ExHentai, 42, 2);
+        Assert.Equal("https://exhentai.org/s/bbb/42-2", pages[1].PageUrl);
+        Assert.Empty(EhParser.ParseMultiPageTokens(html, EhSite.ExHentai, 42, 3));
+        Assert.Empty(EhParser.ParseMultiPageTokens(html.Replace("aaa", "../"), EhSite.ExHentai, 42, 2));
+    }
+
+    [Fact]
     public void FavoriteGroupsAreMatchedBySlotWithTheCurrentSortAndCursor()
     {
         string groups = string.Concat(Enumerable.Range(0, 10).Select(slot => $"""

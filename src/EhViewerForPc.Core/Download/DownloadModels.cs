@@ -30,6 +30,8 @@ public sealed class DownloadTask
     public string TaskKey { get; set; } = string.Empty;
     /// <summary>仅在用户主动补页时写入指定的既有副本，不覆盖原文件或元数据。</summary>
     public bool FillMissingOnly { get; set; }
+    public bool Imported { get; set; }
+    public bool ReadingCopy { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool NeedsGalleryDetails { get; set; }
     public long Gid { get; set; }
@@ -134,6 +136,7 @@ public sealed class DownloadArchiveEntry
 
 public sealed class DownloadFile
 {
+    public List<string> Labels { get; set; } = [];
     public int SchemaVersion { get; set; } = 1;
     public List<DownloadTask> Tasks { get; set; } = [];
     public List<DownloadArchiveEntry> Archive { get; set; } = [];

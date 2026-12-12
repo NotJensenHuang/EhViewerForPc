@@ -598,7 +598,8 @@ public sealed partial class DownloadManager : IDisposable
             int limit = Math.Clamp(_settings.Download.MaxConcurrentTasks, 1, 8);
             while (_activeTasks < limit)
             {
-                DownloadTask? next = _tasks.FirstOrDefault(CanStartDownloadLocked);
+                DownloadTask? next = _settings.Download.ReverseOrder
+                    ? _tasks.LastOrDefault(CanStartDownloadLocked) : _tasks.FirstOrDefault(CanStartDownloadLocked);
                 if (next is null) break;
                 var cts = new CancellationTokenSource();
                 _cancellations.Add(next.Id, cts);
@@ -658,7 +659,7 @@ public sealed partial class DownloadManager : IDisposable
             bool quota = ex is EhException { QuotaExceeded: true };
             lock (_gate)
             {
-                if (!_tasks.Contains(task)) return;
+                if (!_tasks.Contains(task) || token.IsCancellationRequested || task.State != DownloadState.Running) return;
                 // 配额不足是可恢复的外部条件：暂停而不是失败，用户不会以为页面坏了
                 // 反复重试，自动调度也不会立刻把下一次请求又打上去。
                 task.State = quota ? DownloadState.Paused : DownloadState.Failed;
@@ -854,8 +855,12 @@ public sealed partial class DownloadManager : IDisposable
             token.ThrowIfCancellationRequested();
             try
             {
+                int seconds = _settings.Download.PageTimeoutSeconds;
+                using var timeout = seconds > 0 ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+                timeout?.CancelAfter(TimeSpan.FromSeconds(seconds));
                 return await _images
-                    .GetAsync(page, task.Quality == ImageQuality.Original, token, task.ResampledWidth, progress, refresh: attempt > 1, site: task.Site)
+                    .GetAsync(page, task.Quality == ImageQuality.Original, timeout?.Token ?? token, task.ResampledWidth, progress,
+                        refresh: attempt == PageAttempts, site: task.Site)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -1228,6 +1233,8 @@ public sealed partial class DownloadManager : IDisposable
             }
 
             _archive.AddRange(file.Archive);
+            _labels.UnionWith((file.Labels ?? []).Where(s => !string.IsNullOrWhiteSpace(s)));
+            _labels.UnionWith(_tasks.Select(t => t.Label).Concat(_archive.Select(a => a.Label)).Where(s => !string.IsNullOrWhiteSpace(s)));
         }
     }
 
@@ -1237,6 +1244,7 @@ public sealed partial class DownloadManager : IDisposable
         {
             Tasks = _tasks.ToList(),
             Archive = _archive.ToList(),
+            Labels = _labels.ToList(),
         };
 
         bool saved = JsonFileStore.Save(_paths.DownloadTasksFile, file, StorageJsonContext.Default.DownloadFile, out string? error);

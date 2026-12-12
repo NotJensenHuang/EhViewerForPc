@@ -94,6 +94,11 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
             OpenExternal(EhUrls.Home(services.Online.Site) + "history.php");
         Downloads = new DownloadsViewModel(services, Library);
         Settings = new SettingsViewModel(services);
+        Downloads.DefaultLabelChanged += (oldName, newName) =>
+        {
+            if (Settings.DefaultDownloadLabel.Equals(oldName, StringComparison.OrdinalIgnoreCase))
+                Settings.DefaultDownloadLabel = newName;
+        };
         MangaTranslationSettings = new MangaTranslationSettingsViewModel(services);
         Settings.AccountChanged += (_, _) => RaiseAccount();
         Library.LocalIndexChanged += OnImageIndexLibraryChanged;

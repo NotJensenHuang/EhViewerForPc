@@ -467,6 +467,83 @@ public sealed class DownloadRepairTests : IDisposable
         Assert.Empty(manager.Tasks);
     }
 
+    [Fact]
+    public async Task SavingReadPagesOnlyUsesCachedPagesAndKeepsPausedUntilComplete()
+    {
+        var settings = Settings();
+        using var handler = new FixtureHandler();
+        using var client = new EhClient(settings, new HttpClient(handler), new HttpClient(handler));
+        var images = new GalleryImageStore(Paths, client);
+        using var manager = new DownloadManager(Paths, settings, client, images: images);
+        var details = new EhGalleryDetails { Gid = 42, Token = "0123456789", Title = "Read", Pages = 2 };
+        await images.GetAsync(new() { Gid = 42, Page = 1, Hash = "1111111111" }, false, default, 1280);
+        await manager.SaveReadPageAsync(details, 1, false, 1280, default);
+        Assert.Empty(manager.Tasks);
+        settings.Download.SaveReadPages = true;
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => manager.SaveReadPageAsync(details, 1, false, 1280, default)));
+        var task = Assert.Single(manager.Tasks);
+        Assert.Equal(DownloadState.Paused, task.State);
+        Assert.Equal(1, task.DownloadedPages);
+        Assert.Equal(Png, File.ReadAllBytes(Path.Combine(task.FolderPath, "00000001.png")));
+        await images.GetAsync(new() { Gid = 42, Page = 2, Hash = "2222222222" }, false, default, 1280);
+        await manager.SaveReadPageAsync(details, 2, false, 1280, default);
+        Assert.True(task.IsFinished);
+        Assert.Single(manager.Archive);
+        Assert.Equal(2, task.DownloadedPages);
+    }
+
+    [Fact]
+    public void QueueManagementPersistsGroupsAndOrderAndRollsBackIfSavingFails()
+    {
+        var settings = Settings();
+        using var client = new EhClient(settings);
+        using (var manager = new DownloadManager(Paths, settings, client))
+        {
+            var a = manager.Enqueue(new() { Gid = 12, Title = "A" }, startImmediately: false);
+            var b = manager.Enqueue(new() { Gid = 13, Title = "B" }, startImmediately: false);
+            var before = a.FolderPath;
+            manager.EditLabel(null, "group");
+            manager.EditQueue([a], QueueEdit.SetLabel, "group");
+            manager.EditLabel("group", "next");
+            Assert.Equal("next", a.Label);
+            Assert.Equal(before, a.FolderPath);
+            manager.EditQueue([a], QueueEdit.MoveBefore, anchor: b);
+            Assert.Same(a, manager.Tasks[0]);
+            using (var locked = new FileStream(Paths.DownloadTasksFile, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Throws<IOException>(() => manager.EditQueue([a], QueueEdit.Remove));
+            Assert.Same(a, manager.Tasks[0]);
+            manager.Pause(a);
+            var result = manager.EditQueue([a, b, b], QueueEdit.Pause);
+            Assert.Single(result.Failures);
+            Assert.Equal(1, result.Changed);
+        }
+        using var restored = new DownloadManager(Paths, settings, client);
+        Assert.Equal("next", Assert.Single(restored.GetLabels()));
+        Assert.Equal(12, restored.Tasks[0].Gid);
+        Assert.All(restored.Tasks, t => Assert.Equal(DownloadState.Paused, t.State));
+        restored.EditLabel("next", "");
+        Assert.Empty(restored.GetLabels());
+        Assert.Equal("", restored.Tasks[0].Label);
+    }
+
+    [Fact]
+    public void RestoreReadsExistingDirectoryWithoutChangingFilesOrStartingTransfers()
+    {
+        var settings = Settings();
+        settings.Download.RootPath = Source;
+        using var client = new EhClient(settings);
+        using var manager = new DownloadManager(Paths, settings, client);
+        var header = "VERSION2\n0\n42\n0123456789\n0\n0\n0\n2\n";
+        File.WriteAllText(Path.Combine(Folder, ".ehviewer"), header);
+        Assert.Equal(1, manager.RestoreFromRoot(Source, default).Changed);
+        Assert.Equal(0, manager.RestoreFromRoot(Source, default).Changed);
+        var task = Assert.Single(manager.Tasks);
+        Assert.True(task.Imported && task.FillMissingOnly);
+        Assert.Equal(DownloadState.Paused, task.State);
+        Assert.Equal(header, File.ReadAllText(Path.Combine(Folder, ".ehviewer")));
+        Assert.Equal(Png, File.ReadAllBytes(Path.Combine(Folder, "00000001.png")));
+    }
+
     private AppSettings Settings()
     {
         var settings = new AppSettings();

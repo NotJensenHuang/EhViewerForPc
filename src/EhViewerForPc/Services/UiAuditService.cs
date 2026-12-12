@@ -235,6 +235,10 @@ public static class UiAuditService
             var downloadTabs = window.GetVisualDescendants().OfType<DownloadsPage>().FirstOrDefault()?.GetVisualDescendants().OfType<TabControl>().FirstOrDefault();
             string[] downloadTabNames = ["downloads-tasks", "downloads-unavailable", "downloads-completed", "downloads-transfers"];
             for (int i = 0; i < downloadTabNames.Length; i++) { if (downloadTabs is not null) downloadTabs.SelectedIndex = i; await Capture(downloadTabNames[i], variant); }
+            shell.Downloads.ToggleManagementCommand.Execute(null);
+            shell.Downloads.ShowQueueOptions = true;
+            await Capture("download-management", variant);
+            shell.Downloads.ToggleManagementCommand.Execute(null);
             shell.Navigate("settings"); await Task.Delay(250);
             var settingsPage = window.GetVisualDescendants().OfType<SettingsPage>().FirstOrDefault();
             var categories = settingsPage?.FindControl<TabStrip>("SettingsCategories");

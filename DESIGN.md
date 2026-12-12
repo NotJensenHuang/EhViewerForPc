@@ -123,6 +123,8 @@ components:
 
 ## Reader and Search States
 
+- Download management keeps filters and confirmation in a scrollable header above a virtualized queue. Keep arrow controls available alongside dragging, and show the full folder path before recycling a copy.
+
 - 下载入队后，本地库卡片显示队列状态。首张图片保存后，同一张卡片显示封面并启用阅读；后续原位更新页数和进度环。离开阅读器时更新对应作品的进度。
 - 阅读工具栏正文固定为 13 DIP、常规字重；模式、沉浸、全屏、更多按钮与适应方式选择框统一为 32 DIP 高，窄窗口图标按钮为 36 DIP 宽。更多菜单锚定其按钮右下方。
 - 方向菜单并列显示「左→右 / 右→左」两个原生单选项，选中状态随阅读器同步；仅横向连续模式启用。方向只影响页面排列，键盘、滚轮和单页点击区域不反向。

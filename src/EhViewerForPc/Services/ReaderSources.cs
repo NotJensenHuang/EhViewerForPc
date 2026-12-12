@@ -259,7 +259,8 @@ public sealed class OnlineReaderSource : IReaderSource, IDisposable
     {
         if (index < 0 || index >= Pages.Count) return NullImageRequest.Instance;
         if (refresh) _requests[index] = null;
-        return _requests[index] ??= _services.OnlineImages.CreateLazyPageRequest(
+        if (_requests[index] != null) return _requests[index]!;
+        var request = _services.OnlineImages.CreateLazyPageRequest(
             _details.Gid,
             $"page:{_details.Gid}-{index + 1}:{_originalImages}:{_resampledWidth}:{_details.Site}",
             index + 1,
@@ -273,6 +274,26 @@ public sealed class OnlineReaderSource : IReaderSource, IDisposable
             },
             _resampledWidth,
             _details.Site);
+        return _requests[index] = new ReadPageRequest(request, _services, _details, index + 1, _originalImages, _resampledWidth);
+    }
+
+    private sealed class ReadPageRequest(IImageRequest request, AppServices services, EhGalleryDetails details,
+        int page, bool original, int width) : IImageRequest
+    {
+        public string Key => request.Key;
+
+        public async Task<DecodedImage?> LoadAsync(int targetWidth, int targetHeight, CancellationToken token,
+            IProgress<ImageLoadStatus>? progress = null)
+        {
+            var image = await request.LoadAsync(targetWidth, targetHeight, token, progress).ConfigureAwait(false);
+            if (image != null && services.Settings.Download.SaveReadPages && !token.IsCancellationRequested)
+            {
+                try { await services.Downloads.SaveReadPageAsync(details, page, original, width, token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { services.Log.Warn("阅读页保存失败", ex); }
+            }
+            return image;
+        }
     }
 
     public async Task<IReadOnlyList<PageDimension>> LoadDimensionsAsync(

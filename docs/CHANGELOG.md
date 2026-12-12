@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-12 下载任务管理、旧目录恢复与阅读时保存
+
+- `DownloadManager.Management.cs`、`DownloadsViewModel.Management.cs`、`DownloadsPage.axaml` 增加分组、批量操作、条件筛选、分页、排序、拖动、随机阅读、进度重置、旧目录恢复和副本核对。
+- `DownloadManager.Reading.cs`、`ReaderSources.cs`、`AppSettings.cs` 增加可选的阅读时保存，沿用下载写入互斥。
+- `EhClient.cs`、`EhParser.MultiPage.cs`、`DownloadManager.cs` 增加多页查看器页令牌回退、图床重试分级、单页超时与反序启动。
+
 ## 2026-12-12 评论屏蔽、站点标签、收藏多选和阅读历史
 
 - `AppSettings.cs`、`SettingsViewModel.Gallery.cs`、`OnlineGalleryViewModel.cs` 支持按完整用户名屏蔽评论、管理名单和分别隐藏评论、评分。设置变化同步到已打开的详情。
