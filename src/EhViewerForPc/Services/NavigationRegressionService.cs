@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -11,6 +12,7 @@ using EhViewerForPc.Controls;
 using SkiaSharp;
 using Avalonia;
 using Avalonia.LogicalTree;
+using FluentAvalonia.UI.Controls;
 
 namespace EhViewerForPc.Services;
 
@@ -34,6 +36,15 @@ internal static class NavigationRegressionService
         var title = window.FindControl<TextBlock>("DocumentTitle")!;
         var titlePosition = title.TranslatePoint(default, window);
         Check("wide navigation header has no reserved blank titlebar row", titlePosition is { Y: >= 0 and <= 24 });
+        // 直接调用 Navigate 无法发现透明层拦截鼠标的问题。
+        var items = window.GetVisualDescendants().OfType<FANavigationViewItem>()
+            .Where(item => item.DataContext is NavItem && item.IsEffectivelyVisible).ToArray();
+        Check("every sidebar entry receives pointer input", items.Length == shell.NavItems.Count && items.All(item =>
+        {
+            var center = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), window);
+            return center is { } point && window.InputHitTest(point) is Visual hit &&
+                (ReferenceEquals(hit, item) || hit.FindAncestorOfType<FANavigationViewItem>() == item);
+        }));
         var online = new OnlineGalleryPage(new OnlineGalleryViewModel(AppServices.Current, shell,
             new EhGallerySummary { Gid = 42, Token = "fixture", Title = "Navigation fixture" }));
         window.ShowDiagnosticPage(online);

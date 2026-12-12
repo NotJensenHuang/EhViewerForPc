@@ -132,7 +132,7 @@ Online browsing is available on first launch. To use the local library, point "L
 - 🪟 **Interface and Navigation**
   - The Windows tray menu offers "Show window", one-click entries for every page (online browse / favorites / reading history / downloads / local library / settings) plus a separate "Local image search" entry, and "Exit"; any entry brings the window to the front and then switches to that page. Closing the window keeps downloads and image indexing running by default and restores the same reader. Disable this under Settings → Interface and Reading → Keep running after closing the window; tray Exit releases application services
   - FluentAvaloniaUI `FANavigationView` + `FAFrame` history with back, forward and Alt+← / Alt+→
-  - System / light / dark / black themes. The sidebar remembers its state and collapses automatically in narrow windows. Main pages retain lists and scroll positions.
+  - System / light / dark / black themes. The sidebar supports a custom background, remembers its state and collapses automatically in narrow windows. Main pages retain lists and scroll positions.
   - Online and local details share `GalleryDetailsView`; descriptive text in Settings, details and the status bar can be selected and copied
   - On cold start, the main window opens before the online home page and local library load independently. System proxy lookup, download folder preparation, and library folder checks run in the background so navigation stays available. The online page shows status text during its automatic load and a progress bar for a manual refresh
 
@@ -240,7 +240,7 @@ All unattended modes run without dialogs; diagnostics can be written to the path
 | `--ui-smoke` | Synthetic library screenshots, progress restore, virtualization stress test and page navigation |
 | `--ui-audit` | Generate light/dark and wide/narrow captures for every page in an isolated data directory |
 | `--reader-regression` | Reading mode switch regression |
-| `--navigation-regression` | Page navigation and back-stack regression |
+| `--navigation-regression` | Check pointer hit testing for all six sidebar entries, page navigation and back-stack behavior |
 | `--anim-probe <file> [--dump-frames <dir>]` | Frame count, frame durations, decode timings and playback simulation for one animation |
 | `--probe-file <path>` | Diagnose one image: decodable or timing out |
 | `--single-instance-probe <out.json>` | Unattended single-instance check: hide the window, signal from a second process, assert it is restored and the gallery id forwarded |

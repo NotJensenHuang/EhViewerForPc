@@ -1,5 +1,10 @@
 # 变更记录
 
+## 2026-12-12 修复侧栏导航无法点击
+
+- `MainWindow.axaml` 将侧栏背景移出底部账号栏，避免无背景或选用自定义图片时透明账号栏撑满窗口拦截点击。
+- `NavigationRegressionService.cs`、`OnlineParityIntegrationTests.Navigation.cs` 检查原生窗口六个入口的鼠标命中，并在五种窗口尺寸下用鼠标按下和抬起操作验证切页。
+
 ## 2026-12-12 移动端数据库文件迁移
 
 - `MobileBackup.cs`、`EhBookmarkTransfer.cs` 复用移动端 SQLite 结构，读取十张表，将命名空间和标签过滤分别转换，导出不覆盖原文件。

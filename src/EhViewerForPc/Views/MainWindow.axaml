@@ -161,6 +161,13 @@
       <ui:FAFrame x:Name="ContentHost" CacheSize="0" />
     </ui:FANavigationView>
 
+    <!-- AsyncImage 会填满可用高度。将装饰层和底部账号栏分开，避免透明账号栏覆盖导航。 -->
+    <Panel HorizontalAlignment="Left" Width="{Binding Width, ElementName=AccountBar}"
+           IsVisible="{Binding IsVisible, ElementName=AccountBar}" IsHitTestVisible="False">
+      <controls:AsyncImage Source="{Binding Settings.SidebarImage}" IsVisible="{Binding !!Settings.SidebarBackground.Length}"
+                           Stretch="UniformToFill" Opacity="0.24" />
+    </Panel>
+
     <!-- Account bar, pinned to the client bottom and sized to the pane. It
          replaces the PaneFooter so the account line and the page status bar
          share one baseline; a transparent background lets the pane's own brush
@@ -168,8 +175,6 @@
     <Border x:Name="AccountBar" VerticalAlignment="Bottom" HorizontalAlignment="Left"
             MinHeight="40" Background="Transparent" IsVisible="False" Padding="16,5"
             IsEnabled="{Binding !Settings.IsSaving}">
-      <Grid>
-      <controls:AsyncImage Source="{Binding Settings.SidebarImage}" Stretch="UniformToFill" Opacity="0.24" IsHitTestVisible="False" />
       <Grid x:Name="AccountRow" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
             ColumnSpacing="8" VerticalAlignment="Center">
         <Grid ColumnDefinitions="Auto,*">
@@ -201,7 +206,6 @@
         <Button Grid.Row="0" Grid.Column="1" Content="退出" Classes="ghost" FontSize="12"
                 Padding="8,2" MinHeight="26" VerticalAlignment="Center"
                 Command="{Binding SignOutCommand}" IsVisible="{Binding IsSignedIn}" />
-      </Grid>
       </Grid>
     </Border>
 
