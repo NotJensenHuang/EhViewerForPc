@@ -98,7 +98,7 @@ public sealed class LocalReaderSource : IReaderSource
 
     /// <summary>需要原画廊的 gid / token 与原始页号；自然命名或 gid 冲突的副本
     /// 无法定位在线页，界面上不显示重下按钮。</summary>
-    public bool CanRedownload => _gallery.Gid is > 0 && !_gallery.HasGidConflict && !_gallery.HasNaturalPageNames;
+    public bool CanRedownload => _services.TryGetLocalRetrySource(_gallery, out _, out _);
 
     public string MissingSummary => _missingRanges.Count == 0
         ? string.Empty
@@ -162,6 +162,7 @@ public sealed class LocalReaderSource : IReaderSource
             }
             return PageFileParser.Scan(folder, header, out _, validateContainers: true);
         }, token);
+        token.ThrowIfCancellationRequested();
         var page = scan.Pages.FirstOrDefault(p => p.Number == number);
         _pages[index] = new GalleryPage
         {

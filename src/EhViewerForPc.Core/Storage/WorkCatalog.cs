@@ -49,6 +49,7 @@ public sealed class WorkCatalog
             if (_works.TryGetValue(work.WorkId, out var previous))
             {
                 if (string.IsNullOrEmpty(work.Token)) work.Token = previous.Token;
+                work.OriginSite ??= previous.OriginSite;
                 if (string.IsNullOrEmpty(work.ThumbnailUrl)) work.ThumbnailUrl = previous.ThumbnailUrl;
                 work.Metadata ??= previous.Metadata?.Clone();
             }

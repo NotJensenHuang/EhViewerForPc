@@ -7,6 +7,15 @@ using EhViewerForPc.Services;
 
 namespace EhViewerForPc.ViewModels;
 
+public sealed record ArchiveChoice(EhArchiveOption Option)
+{
+    public string Label => Option.IsDirect
+        ? Option.Key == "org" ? "普通下载 · 原图" : "普通下载 · 压缩图"
+        : "H@H · " + Option.Label;
+    public string Estimate => (Option.Size.Length > 0 ? Option.Size + " · " : "") +
+        (Option.Cost.Length > 0 ? "费用 " + Option.Cost : "费用未知，请先在站点核实");
+}
+
 /// <summary>
 /// Archive download (archiver.php). The site builds a ZIP from the original
 /// files or a resampled set; large archives additionally require an assigned
@@ -25,10 +34,10 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
     private bool _needsSignIn;
     private bool _needsHath;
     private string _downloadUrl = string.Empty;
-    private FeedOption? _selectedOption;
+    private ArchiveChoice? _selectedOption;
+    private bool _confirming;
     private double _progress;
     private string _progressText = string.Empty;
-    private EhArchivePage? _page;
     private string? _savedFolder;
 
     public ArchiveViewModel(AppServices services, IOnlineHost host, EhGalleryDetails details)
@@ -39,7 +48,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
         Title = "归档下载 · " + details.DisplayTitle;
     }
 
-    public ObservableCollection<FeedOption> Options { get; } = [];
+    public ObservableCollection<ArchiveChoice> Options { get; } = [];
 
     private readonly CancellationTokenSource _lifetime = new();
     public EhGalleryDetails Details => _details;
@@ -75,7 +84,17 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
 
     public bool ShowProgress => _working;
 
-    public bool CanRequest => !_loading && !_working && Options.Count > 0 && !_needsSignIn;
+    public bool CanRequest => !_loading && !_working && SelectedOption != null && !_needsSignIn;
+
+    public bool Confirming
+    {
+        get => _confirming;
+        private set => SetProperty(ref _confirming, value);
+    }
+
+    public string Destination => SelectedOption?.Option.IsDirect == true
+        ? "保存到 " + Path.Combine(_services.Downloads.RootPath, "archives")
+        : "交给站点分配的 H@H 客户端";
 
     public bool HasOptions => Options.Count > 0;
 
@@ -122,10 +141,16 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
 
     public bool HasDownloadUrl => _downloadUrl.Length > 0;
 
-    public FeedOption? SelectedOption
+    public ArchiveChoice? SelectedOption
     {
         get => _selectedOption;
-        set => SetProperty(ref _selectedOption, value);
+        set
+        {
+            if (!SetProperty(ref _selectedOption, value)) return;
+            Confirming = false;
+            OnPropertyChanged(nameof(CanRequest));
+            OnPropertyChanged(nameof(Destination));
+        }
     }
 
     public double Progress
@@ -142,8 +167,12 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
 
     public async Task InitializeAsync()
     {
-        if (IsLoading) return;
+        if (IsLoading || IsWorking || _lifetime.IsCancellationRequested) return;
+        Confirming = false;
         IsLoading = true;
+        SelectedOption = null;
+        Options.Clear();
+        OnPropertyChanged(nameof(HasOptions));
         StatusText = "载入归档选项…";
         try
         {
@@ -153,7 +182,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
 
             ApplyPage(page);
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { StatusText = "已取消"; }
+        catch (OperationCanceledException) { StatusText = "已取消或请求超时"; }
         catch (Exception ex) when (ex is EhException or HttpRequestException)
         {
             StatusText = "载入失败：" + ex.Message;
@@ -166,15 +195,17 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
 
     internal void ApplyPage(EhArchivePage page)
     {
-        _page = page;
+        Confirming = false;
+        NeedsHath = false;
+        DownloadUrl = string.Empty;
         NeedsSignIn = page.RequiresSignIn;
         // The sign-in card already explains the state; do not repeat it.
-        DetailText = page.RequiresSignIn ? string.Empty : page.Message;
+        DetailText = page.RequiresSignIn ? string.Empty : page.Funds.Length > 0 ? "当前余额 " + page.Funds : page.Message;
 
         Options.Clear();
         foreach (EhArchiveOption option in page.Options)
         {
-            Options.Add(new FeedOption(option.Key, option.Label));
+            Options.Add(new ArchiveChoice(option));
         }
 
         SelectedOption = Options.FirstOrDefault();
@@ -192,7 +223,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
         else
         {
             StatusText = Options.Count > 0
-                ? "选择格式后请求归档；站点生成链接后保存"
+                ? "选择归档格式，核对费用和接收位置后提交"
                 : page.Message.Length > 0 ? page.Message : "没有可用的归档格式";
         }
     }
@@ -201,14 +232,20 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
     private async Task RefreshAsync() => await InitializeAsync();
 
     [RelayCommand]
-    private async Task RequestAsync()
+    private void Request()
     {
-        if (_page is null || SelectedOption is null) return;
-        if (NeedsSignIn)
-        {
-            StatusText = "归档下载需要登录 E-Hentai 账号";
-            return;
-        }
+        if (CanRequest) Confirming = true;
+    }
+
+    [RelayCommand]
+    private void CancelRequest() => Confirming = false;
+
+    [RelayCommand]
+    private async Task ConfirmRequestAsync()
+    {
+        if (!Confirming || !CanRequest || SelectedOption is not { } choice || _lifetime.IsCancellationRequested) return;
+        Confirming = false;
+        DownloadUrl = string.Empty;
 
         IsWorking = true;
         NeedsHath = false;
@@ -220,7 +257,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
         try
         {
             EhArchiveResult result = await _services.Online
-                .RequestArchiveAsync(_details, _page.Or, SelectedOption.Key, _lifetime.Token)
+                .RequestArchiveAsync(_details, choice.Option, _lifetime.Token)
                 .ConfigureAwait(true);
 
             NeedsHath = result.NeedsHathClient;
@@ -240,7 +277,7 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
                 StatusText = result.Message.Length > 0 ? result.Message : "归档请求失败";
             }
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { StatusText = "已取消"; }
+        catch (OperationCanceledException) { StatusText = "请求中断，请先在站点核实，避免重复付费"; }
         catch (Exception ex) when (ex is EhException or HttpRequestException or IOException)
         {
             StatusText = "归档失败：" + ex.Message;
@@ -285,8 +322,8 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
             Progress = 100;
             ProgressText = "完成";
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { StatusText = "已取消"; }
-        catch (Exception ex) when (ex is EhException or IOException or HttpRequestException)
+        catch (OperationCanceledException) { StatusText = "下载已取消或超时"; }
+        catch (Exception ex) when (ex is EhException or IOException or HttpRequestException or UnauthorizedAccessException)
         {
             StatusText = "下载失败：" + ex.Message;
         }
@@ -299,7 +336,8 @@ public sealed partial class ArchiveViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SaveAgainAsync()
     {
-        if (DownloadUrl.Length == 0) return;
+        if (IsWorking || IsLoading || DownloadUrl.Length == 0) return;
+        Confirming = false;
         await DownloadAsync(DownloadUrl);
     }
 

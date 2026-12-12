@@ -31,21 +31,33 @@
           <StackPanel Spacing="10">
             <SelectableTextBlock Text="归档格式" Classes="h2" />
             <SelectableTextBlock Classes="caption" TextWrapping="Wrap"
-                       Text="选择原图或压缩图归档。" />
+                       Text="普通下载保存到本机，H@H 由已分配的客户端接收。" />
 
             <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding SelectedOption}"
                       HorizontalAlignment="Stretch" AutomationProperties.Name="归档格式"
-                      IsVisible="{Binding HasOptions}">
+                      IsVisible="{Binding HasOptions}" IsEnabled="{Binding !IsWorking}">
               <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:FeedOption">
+                <DataTemplate x:DataType="vm:ArchiveChoice">
                   <TextBlock Text="{Binding Label}" />
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
 
+            <StackPanel Spacing="4" IsVisible="{Binding HasOptions}">
+              <SelectableTextBlock Text="{Binding SelectedOption.Estimate}" TextWrapping="Wrap" />
+              <SelectableTextBlock Text="{Binding Destination}" Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel Spacing="6" IsVisible="{Binding Confirming}">
+              <SelectableTextBlock Text="确认提交所选归档？站点可能立即扣除 GP 或 Credits。" TextWrapping="Wrap" />
+              <WrapPanel Classes="actions">
+                <Button Classes="accent" Content="确认提交" Command="{Binding ConfirmRequestCommand}" />
+                <Button Content="取消" Command="{Binding CancelRequestCommand}" />
+              </WrapPanel>
+            </StackPanel>
             <WrapPanel Orientation="Horizontal" Classes="actions">
               <Button Classes="accent" Content="请求归档" Command="{Binding RequestCommand}"
-                      IsEnabled="{Binding CanRequest}" />
+                      IsEnabled="{Binding CanRequest}" IsVisible="{Binding !Confirming}" />
               <Button Content="下载链接 / 打开页面" Command="{Binding OpenInBrowserCommand}" />
               <Button Content="打开下载目录" Classes="ghost" Command="{Binding OpenDownloadFolderCommand}" />
               <Button Content="H@H 设置" Classes="ghost" Command="{Binding OpenHathPageCommand}"
@@ -59,7 +71,7 @@
 
             <controls:AdaptiveGrid Breakpoint="560" ColumnDefinitions="Auto,*" ColumnSpacing="10" RowSpacing="8"
                                    IsVisible="{Binding HasDownloadUrl}">
-              <Button Content="再次下载归档" Command="{Binding SaveAgainCommand}" />
+              <Button Content="保存归档" Command="{Binding SaveAgainCommand}" IsEnabled="{Binding !IsWorking}" />
               <SelectableTextBlock Grid.Column="1" Classes="caption" Text="{Binding DownloadUrl}"
                          TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                          ToolTip.Tip="{Binding DownloadUrl}" />

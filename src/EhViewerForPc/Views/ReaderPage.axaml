@@ -140,7 +140,7 @@
 
       <Border Background="#CC000000" CornerRadius="8" Padding="14,8" HorizontalAlignment="Center"
               VerticalAlignment="Top" Margin="0,14,0,0" IsVisible="{Binding ShowRestoreHint}">
-        <SelectableTextBlock Text="{Binding RestoreHint}" Foreground="#F2F4F8" FontSize="12" />
+        <SelectableTextBlock Text="{Binding RestoreHint}" Foreground="#F2F4F8" FontSize="12" TextWrapping="Wrap" />
       </Border>
 
       <!-- 沉浸模式保留退出入口。 -->

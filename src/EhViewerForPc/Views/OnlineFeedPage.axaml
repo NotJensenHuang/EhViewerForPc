@@ -7,7 +7,8 @@
              xmlns:layout="clr-namespace:Avalonia.Layout;assembly=Avalonia.Controls.ItemsRepeater"
              x:Class="EhViewerForPc.Views.OnlineFeedPage"
              x:DataType="vm:OnlineFeedViewModel">
-  <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Background="Transparent">
+  <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto" IsVisible="{Binding !Selecting}">
     <!-- Shared feed actions; continuation belongs to the scroll surface. -->
     <WrapPanel Grid.Row="0" Classes="actions" Orientation="Horizontal" Margin="24,16,24,8">
       <Button Content="高级选项" Classes="chip" Classes.active="{Binding ShowAdvanced}"
@@ -24,6 +25,17 @@
       <Button Content="书签栏" Command="{Binding OpenBookmarksCommand}" IsVisible="{Binding ShowSearchBar}" AutomationProperties.AutomationId="Search.Bookmarks" />
       <Button Content="图片搜索" Command="{Binding ToggleImageLookupCommand}" IsVisible="{Binding ShowSearchBar}" />
       <Button Content="标签检索" Command="{Binding ToggleTagLookupCommand}" IsVisible="{Binding ShowSearchBar}" />
+      <Button Content="我的标签" Command="{Binding OpenMyTagsCommand}" IsVisible="{Binding IsFront}" />
+      <ComboBox Width="158" ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}"
+                IsVisible="{Binding IsFavorites}" AutomationProperties.Name="收藏分组">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:FeedOption"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <Button Content="随机一本" Command="{Binding RandomFavoriteCommand}" IsVisible="{Binding IsFavorites}"
+              ToolTip.Tip="从当前已加载的收藏中随机打开一本" />
+      <Button Content="多选" Command="{Binding ToggleSelectionCommand}" IsEnabled="{Binding IsIdle}"
+              IsVisible="{Binding !ShowRankingOverview}" AutomationProperties.AutomationId="Online.Select" />
       <Button Content="刷新" Command="{Binding RefreshCommand}" />
       <Button Content="取消" Command="{Binding CancelSearchCommand}" IsVisible="{Binding IsBusy}" />
       <ComboBox ItemsSource="{Binding RankingKinds}" SelectedItem="{Binding SelectedRankingKind}"
@@ -51,6 +63,12 @@
     </controls:AdaptiveGrid>
 
     <!-- Feed tabs -->
+    <WrapPanel Grid.Row="2" Margin="24,0,24,8" Classes="actions" IsVisible="{Binding IsCloudFavorites}" IsEnabled="{Binding IsIdle}">
+      <Button Content="{Binding FavoriteOrderAction}" Command="{Binding ChangeFavoriteOrderCommand}"
+              ToolTip.Tip="切换站点收藏排序，可能同时影响网页版" />
+      <TextBox Width="186" Margin="0,0,8,6" PlaceholderText="页码或 YYYY-MM-DD" Text="{Binding FavoriteJump}" AutomationProperties.Name="收藏页码或日期" />
+      <Button Content="跳转" Command="{Binding JumpFavoriteCommand}" />
+    </WrapPanel>
     <ItemsControl Grid.Row="2" ItemsSource="{Binding Tabs}" Margin="24,0,24,10" IsVisible="{Binding ShowTabs}">
       <ItemsControl.ItemsPanel>
         <ItemsPanelTemplate>
@@ -82,6 +100,22 @@
     <Border Grid.Row="3" Classes="tile" Margin="24,0,24,10" Padding="16,14" IsVisible="{Binding ShowAdvancedPanel}">
       <ScrollViewer x:Name="SearchOptionsScroll" MaxHeight="360" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="12">
+          <Border Classes="tile" Padding="12" IsVisible="{Binding ShowImageLookup}">
+            <StackPanel Spacing="8">
+              <TextBlock Text="在线图片搜索" Classes="h2" />
+              <TextBlock Text="点击“上传并搜索”会将所选图片发送至当前 E-Hentai / ExHentai 站点。" TextWrapping="Wrap" Classes="secondary" />
+              <WrapPanel Classes="actions">
+                <Button Content="选择图片" Click="OnSelectSearchImage" IsEnabled="{Binding !IsLoadingImage}" />
+                <TextBlock Text="{Binding ImageName}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
+              </WrapPanel>
+              <WrapPanel Classes="actions">
+                <CheckBox Content="相似度扫描" IsChecked="{Binding ImageSimilar}" />
+                <CheckBox Content="仅搜索封面" IsChecked="{Binding ImageCoversOnly}" />
+                <CheckBox Content="包含被删除的画廊" IsChecked="{Binding ImageIncludeExpunged}" />
+                <Button Content="上传并搜索" Command="{Binding SearchImageCommand}" IsEnabled="{Binding IsIdle}" Classes="accent" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
           <WrapPanel Classes="actions">
             <TextBlock Text="搜索模式" VerticalAlignment="Center" Margin="0,0,8,0" />
             <ComboBox ItemsSource="{Binding SearchModes}" SelectedItem="{Binding SelectedSearchMode}" MinWidth="148" AutomationProperties.Name="搜索模式">
@@ -146,22 +180,6 @@
               <CheckBox Content="标签" IsChecked="{Binding DisableTagFilter}" />
             </WrapPanel>
           </StackPanel>
-          <Border Classes="tile" Padding="12" IsVisible="{Binding ShowImageLookup}">
-            <StackPanel Spacing="8">
-              <TextBlock Text="在线图片搜索" Classes="h2" />
-              <TextBlock Text="点击“上传并搜索”会将所选图片发送至当前 E-Hentai / ExHentai 站点。" TextWrapping="Wrap" Classes="secondary" />
-              <WrapPanel Classes="actions">
-                <Button Content="选择图片" Click="OnSelectSearchImage" IsEnabled="{Binding !IsLoadingImage}" />
-                <TextBlock Text="{Binding ImageName}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
-              </WrapPanel>
-              <WrapPanel Classes="actions">
-                <CheckBox Content="相似度扫描" IsChecked="{Binding ImageSimilar}" />
-                <CheckBox Content="仅搜索封面" IsChecked="{Binding ImageCoversOnly}" />
-                <CheckBox Content="包含被删除的画廊" IsChecked="{Binding ImageIncludeExpunged}" />
-                <Button Content="上传并搜索" Command="{Binding SearchImageCommand}" IsEnabled="{Binding IsIdle}" Classes="accent" />
-              </WrapPanel>
-            </StackPanel>
-          </Border>
           <Border Classes="tile" Padding="12" IsVisible="{Binding ShowTagLookup}">
             <StackPanel Spacing="8">
               <TextBlock Text="标签检索" Classes="h2" />
@@ -231,8 +249,41 @@
       </ScrollViewer>
     </Border>
 
+    </Grid>
+    <ScrollViewer IsVisible="{Binding Selecting}" MaxHeight="192" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="24,12,24,8" Spacing="6">
+        <WrapPanel Classes="actions">
+          <TextBlock Text="{Binding SelectionLabel}" Margin="0,0,12,6" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button Content="退出多选" Command="{Binding ToggleSelectionCommand}" IsVisible="{Binding CanSelectItems}" />
+          <Button Content="{Binding SelectAllLabel}" Command="{Binding SelectAllCommand}" IsVisible="{Binding CanSelectItems}" />
+          <Button Classes="accent" Content="批量下载" Command="{Binding PrepareBatchCommand}" CommandParameter="Download"
+                  IsVisible="{Binding CanSelectItems}" />
+        </WrapPanel>
+        <WrapPanel Classes="actions" IsVisible="{Binding CanSelectItems}">
+          <Button Content="加入本地收藏" Command="{Binding PrepareBatchCommand}" CommandParameter="SaveLocal"
+                  IsVisible="{Binding !IsLocalFavorites}" />
+          <Button Content="移出本地收藏" Command="{Binding PrepareBatchCommand}" CommandParameter="RemoveLocal"
+                  IsVisible="{Binding IsLocalFavorites}" />
+          <ComboBox Width="136" ItemsSource="{Binding BatchTargets}" SelectedItem="{Binding BatchTarget}"
+                    IsVisible="{Binding IsFavorites}" AutomationProperties.Name="目标收藏分组">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:FeedOption"><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <Button Content="移动到分组" Command="{Binding PrepareBatchCommand}" CommandParameter="Move" IsVisible="{Binding IsCloudFavorites}" />
+          <Button Content="移出云端收藏" Command="{Binding PrepareBatchCommand}" CommandParameter="RemoveCloud" IsVisible="{Binding IsCloudFavorites}" />
+          <Button Content="复制到云端" Command="{Binding PrepareBatchCommand}" CommandParameter="CopyCloud" IsVisible="{Binding IsLocalFavorites}" />
+        </WrapPanel>
+        <SelectableTextBlock Text="{Binding BatchMessage}" IsVisible="{Binding !!BatchMessage.Length}" TextWrapping="Wrap" />
+        <WrapPanel Classes="actions" IsVisible="{Binding !CanSelectItems}">
+          <Button Content="确认" Classes="accent" Command="{Binding ConfirmBatchCommand}" IsVisible="{Binding CanConfirmBatch}" />
+          <Button Content="取消" Command="{Binding CancelBatchCommand}" />
+        </WrapPanel>
+        <SelectableTextBlock Text="{Binding BatchErrors}" IsVisible="{Binding !!BatchErrors.Length}" Classes="caption" TextWrapping="Wrap" />
+      </StackPanel>
+    </ScrollViewer>
     <!-- Grid -->
-    <Grid Grid.Row="4">
+    <Grid Grid.Row="1" IsEnabled="{Binding CanSelectItems}">
       <ScrollViewer x:Name="GalleryScroll" VerticalScrollBarVisibility="Auto" IsVisible="{Binding !ShowRankingOverview}"
                     ScrollChanged="OnGalleryScrollChanged">
         <StackPanel Margin="24,0,24,20" Spacing="14">
@@ -284,7 +335,7 @@
     </Grid>
 
     <!-- Status bar -->
-    <Border Grid.Row="5" Classes="statusbar">
+    <Border Grid.Row="2" Classes="statusbar">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <SelectableTextBlock Text="{Binding StatusText}" Classes="secondary" FontSize="12"
                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />

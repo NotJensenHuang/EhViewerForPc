@@ -122,6 +122,7 @@ public sealed class EhGallerySummary
     public string RatingText => Rating > 0 ? Rating.ToString("F2") : "—";
 
     public string TokenUrl => $"/g/{Gid}/{Token}/";
+    public bool IsCloudFavorite { get; set; }
     public string PagesText => Pages > 0 ? $"{Pages} 页" : "—";
     public string CategoryDisplay => Category.Length > 0 ? Category : "—";
 
@@ -133,6 +134,12 @@ public sealed class EhGallerySummary
 /// <summary>A gallery's full detail page.</summary>
 public sealed class EhGalleryDetails
 {
+    public static EhGalleryDetails ForDownload(EhGallerySummary summary) => new()
+    {
+        Gid = summary.Gid, Token = summary.Token, Site = summary.Site, Title = summary.Title,
+        Category = summary.Category, ThumbUrl = summary.ThumbUrl, Pages = summary.Pages,
+    };
+
     public long Gid { get; init; }
     public string Token { get; init; } = string.Empty;
     public EhSite? Site { get; internal set; }
@@ -144,6 +151,9 @@ public sealed class EhGalleryDetails
     public string Uploader { get; set; } = string.Empty;
     public string Posted { get; set; } = string.Empty;
     public string Parent { get; set; } = string.Empty;
+    public EhGallerySummary? ParentGallery { get; set; }
+    public List<EhGallerySummary> NewVersions { get; } = [];
+    public EhPageList? FirstPreview { get; set; }
     public string Visible { get; set; } = string.Empty;
     public string Language { get; set; } = string.Empty;
     public string FileSize { get; set; } = string.Empty;
@@ -223,12 +233,20 @@ public sealed class EhPageRef
     public required int Page { get; init; }
     public string PageUrl { get; init; } = string.Empty;
     public string ThumbUrl { get; init; } = string.Empty;
+    public int ThumbX { get; init; }
+    public int ThumbY { get; init; }
+    public bool IsSprite { get; init; }
     public int Width { get; init; }
     public int Height { get; init; }
 }
 
 public sealed class EhPageList
 {
+    /// <summary>站点预览分页从 0 开始，作品原始页号从 1 开始。</summary>
+    public int PageIndex { get; init; }
+    /// <summary>站点首组标示的分组大小，末尾缺失缩略图时仍能定位后续分组。</summary>
+    public int GroupSize { get; internal set; }
+    public int TotalPages { get; internal set; }
     public List<EhPageRef> Pages { get; } = [];
     public bool HasMore { get; set; }
     public bool RequiresHath { get; set; }
@@ -239,9 +257,13 @@ public sealed class EhPageList
     public int LastPageIndex { get; set; } = -1;
 }
 
+public sealed record EhFavoriteGroup(string Name, int Count);
+
 /// <summary>A parsed gallery listing (front page, search, favorites, …).</summary>
 public sealed class EhGalleryListPage
 {
+    public IReadOnlyList<EhFavoriteGroup> FavoriteGroups { get; internal set; } = [];
+    public string FavoriteOrder { get; internal set; } = "";
     /// <summary>Gets or sets the final response URL, including an image-search session URL.</summary>
     public string SourceUrl { get; set; } = string.Empty;
     public List<EhGallerySummary> Items { get; } = [];
@@ -393,6 +415,11 @@ public sealed class EhTorrentList
     public bool RequiresSignIn { get; set; }
 }
 
+[Flags]
+public enum CommentStyle { None = 0, Bold = 1, Italic = 2, Underline = 4, Strike = 8 }
+
+public sealed record EhCommentPart(string Text, Uri? Link = null, CommentStyle Style = CommentStyle.None);
+
 /// <summary>One comment on the detail page.</summary>
 public sealed class EhComment
 {
@@ -403,6 +430,9 @@ public sealed class EhComment
     public string Text { get; set; } = string.Empty;
     public bool IsUploader { get; set; }
     public bool IsEdited { get; set; }
+    public string EditedAt { get; set; } = string.Empty;
+    public IReadOnlyList<EhCommentPart> Parts { get; init; } = [];
+    public int Vote { get; set; }
 
     /// <summary>Vote breakdown from .c7 ("Base +23, Epherion +12").</summary>
     public string VoteDetail { get; set; } = string.Empty;
@@ -420,6 +450,7 @@ public sealed class EhCommentActionResult
     public bool Success { get; init; }
     public string Message { get; init; } = string.Empty;
     public int Score { get; init; }
+    public int Vote { get; init; }
     public string VoteDetail { get; init; } = string.Empty;
 }
 
@@ -469,11 +500,17 @@ public sealed class EhArchiveOption
 {
     public required string Key { get; init; }
     public required string Label { get; init; }
+    public string DownloadCheck { get; init; } = string.Empty;
+    public bool IsDirect => DownloadCheck.Length != 0;
+    public string Or { get; init; } = string.Empty;
+    public string Cost { get; init; } = string.Empty;
+    public string Size { get; init; } = string.Empty;
 }
 
 /// <summary>Parsed archiver.php form (login required by the site).</summary>
 public sealed class EhArchivePage
 {
+    public string Funds { get; set; } = string.Empty;
     public string Or { get; set; } = string.Empty;
     public List<EhArchiveOption> Options { get; } = [];
     public string Message { get; set; } = string.Empty;

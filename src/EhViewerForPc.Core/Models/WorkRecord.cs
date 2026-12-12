@@ -6,6 +6,7 @@ public sealed class WorkRecord
     public string WorkId { get; set; } = string.Empty;
     public long? Gid { get; set; }
     public string Token { get; set; } = string.Empty;
+    public Online.EhSite? OriginSite { get; set; }
     public string Title { get; set; } = string.Empty;
     public string ThumbnailUrl { get; set; } = string.Empty;
     public int PageCount { get; set; }
@@ -21,7 +22,7 @@ public sealed class WorkRecord
     public static WorkRecord FromDetails(Online.EhGalleryDetails details) => new()
     {
         WorkId = details.Gid.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        Gid = details.Gid, Token = details.Token, Title = details.DisplayTitle,
+        Gid = details.Gid, Token = details.Token, Title = details.DisplayTitle, OriginSite = details.Site,
         ThumbnailUrl = details.ThumbUrl, PageCount = details.Pages,
         Metadata = new GalleryMetadata
         {

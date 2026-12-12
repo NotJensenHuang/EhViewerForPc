@@ -65,7 +65,7 @@ public sealed class OnlineImageService
         string key = identity is { Length: > 0 } ? identity : url;
         if (string.IsNullOrWhiteSpace(key)) return NullImageRequest.Instance;
 
-        string path = Path.Combine(_paths.ThumbnailCacheDirectory, Hash(key) + ".img");
+        string path = ThumbnailPath(key);
         if (string.IsNullOrWhiteSpace(url))
         {
             return ImageSignature.IsValidFile(path)
@@ -81,6 +81,8 @@ public sealed class OnlineImageService
             referer: EhUrls.Home(site ?? _client.Site),
             resolved: null);
     }
+
+    internal string ThumbnailPath(string key) => Path.Combine(_paths.ThumbnailCacheDirectory, Hash(key) + ".img");
 
     public IImageRequest CreatePageRequest(
         EhPageRef page,
@@ -528,24 +530,29 @@ public sealed class RemoteImageRequest : IImageRequest
 
     public string Key { get; }
 
+    internal async Task<string?> GetFileAsync(CancellationToken token, IProgress<ImageLoadStatus>? progress = null)
+    {
+        if (ImageSignature.IsValidFile(_cachePath))
+        {
+            OnlineImageService.Touch(_cachePath);
+            return _cachePath;
+        }
+
+        progress?.Report(ImageLoadStatus.Resolving());
+        string url = await _resolveUrl(token).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(url)) return null;
+        string referer = _referer.Length > 0 ? _referer : url;
+        await _service.EnsureFileAsync(url, _cachePath, referer, token, progress).ConfigureAwait(false);
+        return _cachePath;
+    }
+
     public async Task<DecodedImage?> LoadAsync(
         int targetWidth,
         int targetHeight,
         CancellationToken cancellationToken,
         IProgress<ImageLoadStatus>? progress = null)
     {
-        if (!ImageSignature.IsValidFile(_cachePath))
-        {
-            progress?.Report(ImageLoadStatus.Resolving());
-            string url = await _resolveUrl(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(url)) return null;
-            string referer = _referer.Length > 0 ? _referer : url;
-            await _service.EnsureFileAsync(url, _cachePath, referer, cancellationToken, progress).ConfigureAwait(false);
-        }
-        else
-        {
-            OnlineImageService.Touch(_cachePath);
-        }
+        if (await GetFileAsync(cancellationToken, progress).ConfigureAwait(false) == null) return null;
 
         progress?.Report(ImageLoadStatus.Decoding());
         DecodedImage? image = await _service.ImageLoader

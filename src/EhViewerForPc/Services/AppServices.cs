@@ -130,6 +130,23 @@ public sealed partial class AppServices : IDisposable
     }
 
     internal event EventHandler? TranslationPreferencesChanged;
+    internal event EventHandler? GalleryPreferencesChanged;
+
+    internal void SaveGalleryPreferences()
+    {
+        TrySaveSettings(out _);
+        GalleryPreferencesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal bool SetCommentUserBlocked(string name, bool blocked)
+    {
+        name = name.Trim();
+        if (name.Length == 0) return false;
+        var users = Settings.Online.BlockedCommentUsers;
+        if (!(blocked ? users.Add(name) : users.Remove(name))) return false;
+        SaveGalleryPreferences();
+        return true;
+    }
     internal event EventHandler? ReaderAutoTranslationChanged;
 
     internal void SaveReaderAutoTranslation(bool enabled)

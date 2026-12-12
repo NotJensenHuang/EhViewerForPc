@@ -26,6 +26,31 @@ public sealed class UiAuditReport
 /// <summary>Captures isolated synthetic content in the actual application shell.</summary>
 public static class UiAuditService
 {
+    private static EhPageList CreatePreviewFixture(long gid)
+    {
+        const string url = "https://example.invalid/audit-preview.png";
+        var group = new EhPageList { HasMore = true, LastPageIndex = 7 };
+        using var sheet = new SkiaSharp.SKBitmap(1600, 144);
+        using var canvas = new SkiaSharp.SKCanvas(sheet);
+        using var paint = new SkiaSharp.SKPaint();
+        for (int i = 0; i < 16; i++)
+        {
+            paint.Color = SkiaSharp.SKColor.FromHsv(190 + i * 8, 32, 84 - 6 * (i % 3));
+            canvas.DrawRect(i * 100, 0, 100, 144, paint);
+            group.Pages.Add(new()
+            {
+                Gid = gid, Page = i + 1, Hash = "audit", IsSprite = true, ThumbUrl = url,
+                ThumbX = i * 100, Width = 100, Height = 144,
+            });
+        }
+        string path = AppServices.Current.OnlineImages.ThumbnailPath(url);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var encoded = sheet.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        using var file = File.Create(path);
+        encoded.SaveTo(file);
+        return group;
+    }
+
     public static async Task<int> RunAsync(MainWindow window, ShellViewModel shell, string? outputPath)
     {
         string output = string.IsNullOrWhiteSpace(outputPath)
@@ -52,9 +77,16 @@ public static class UiAuditService
         summary.Tags.Add("language:chinese");
         var details = new EhGalleryDetails { Gid = summary.Gid, Token = summary.Token, Title = summary.Title, JapaneseTitle = "合成サンプル", Category = "漫画", Pages = 128, Rating = 4.25, RatingCount = 42, Uploader = "audit-user", Posted = "2026-01-01", Language = "中文", FileSize = "256 MB", TorrentCount = 1, ArchiveUrl = "http://127.0.0.1/archive" };
         details.Tags.Add(new EhTag { Namespace = "language", Name = "chinese", DisplayName = "中文" });
+        details.Category = "Manga";
+        details.NewVersions.Add(new() { Gid = 912348, Token = "new", Title = "合成画廊 · 修订版" });
+        details.FirstPreview = CreatePreviewFixture(details.Gid);
         details.Tags.Add(new EhTag { Namespace = "artist", Name = "synthetic artist", DisplayName = "合成作者" });
         details.Tags.Add(new EhTag { Namespace = "group", Name = "a very long synthetic tag used to verify that a single tag wraps inside the minimum width window" });
-        details.Comments.Add(new EhComment { Id = 1, User = "audit-user", Posted = "2026-01-01", Score = 5, Text = "这是用于检查评论区域排版的合成内容。" });
+        EhParser.ParseComments(HtmlLite.Parse("""
+            <div id="cdiv"><div class="c1"><div class="c3"><a>audit-user</a></div>
+            <div class="c6" id="comment_1"><strong>合成评论</strong> · <a href="/g/42/abc/">查看画廊</a><br>示例 https://example.org/path?a=1&amp;b=2。</div>
+            </div></div>
+            """), details);
 
         async Task Capture(string scenario, string variant)
         {
@@ -113,7 +145,7 @@ public static class UiAuditService
             feed.ApplyPage(page, "http://127.0.0.1/fixture", true);
             feed.Items.Clear();
             foreach (var item in page.Items)
-                feed.Items.Add(new OnlineGalleryItemViewModel(item, shell.Library.SnapshotAllWorks().First(g => g.CanRead).CoverRequest, shell));
+                feed.Items.Add(new OnlineGalleryItemViewModel(item, shell.Library.SnapshotAllWorks().First(g => g.CanRead).CoverRequest, shell, feed));
         }
         void SeedDownloads()
         {
@@ -145,6 +177,24 @@ public static class UiAuditService
             if (page.Title.Length == 0) page.Title = name switch { "archive" => "归档下载", "torrent" => "种子", "web-login" => "登录账号", _ => "详情" };
             window.ShowDiagnosticPage(page);
             await Capture(name, variant);
+            if (name == "online-detail")
+            {
+                var vm = (OnlineGalleryViewModel)page.DataContext!;
+                await vm.TogglePreviewsCommand.ExecuteAsync(null);
+                await Task.Delay(100);
+                var toggle = page.GetVisualDescendants().OfType<Button>().First(b => b.Command == vm.TogglePreviewsCommand);
+                var scroll = toggle.GetVisualAncestors().OfType<ScrollViewer>().First();
+                if (toggle.TranslatePoint(default, scroll) is { } point)
+                    scroll.Offset = new Vector(0, scroll.Offset.Y + point.Y - 20);
+                await Task.Delay(180);
+                if (!page.GetVisualDescendants().OfType<Button>().Any(b => b.DataContext is GalleryPreviewItem && b.Bounds.Width > 0))
+                    throw new InvalidOperationException("预览网格未生成可见缩略图");
+                await Capture("online-previews", variant);
+                await vm.TogglePreviewsCommand.ExecuteAsync(null);
+                var comment = page.GetVisualDescendants().OfType<CommentBody>().First();
+                comment.BringIntoView();
+                await Capture("online-comments", variant);
+            }
             page.Close();
             await Task.Delay(200);
         }
@@ -162,6 +212,19 @@ public static class UiAuditService
             await Capture("online", variant);
             shell.Online.ShowAdvanced = true; await Capture("online-advanced", variant); shell.Online.ShowAdvanced = false;
             SeedFeed(shell.Favorites); shell.Navigate("favorites"); await Task.Delay(250); await Capture("favorites", variant);
+            shell.Favorites.ToggleSelectionCommand.Execute(null);
+            shell.Favorites.SelectAllCommand.Execute(null);
+            if (!shell.Favorites.Selecting || !shell.Favorites.Items.Any(i => i.SelectedForBatch))
+                throw new InvalidOperationException("收藏多选没有选中合成画廊");
+            await Capture("favorite-selection", variant);
+            shell.Favorites.PrepareBatchCommand.Execute("Download");
+            await Capture("favorite-confirm", variant);
+            shell.Favorites.CancelBatchCommand.Execute(null);
+            shell.Favorites.ToggleSelectionCommand.Execute(null);
+            var tags = new UserTagsViewModel(AppServices.Current.Online, shell, EhSite.EHentai, "artist:example");
+            tags.SetRows([new(3, "artist:sample name", true, false, 10, true),
+                new(4, "language:english", false, true, 10, false)]);
+            await Document(new UserTagsPage(tags, false) { Title = "我的标签" }, "user-tags", variant);
             shell.Navigate("library"); await Capture("library", variant);
             shell.Library.SearchText = "不存在的合成搜索结果"; await Task.Delay(500); await Capture("library-no-results", variant); shell.Library.SearchText = string.Empty;
             foreach (var work in shell.Library.SnapshotAllWorks()) shell.Library.Services.Progress.RecordRead(work.WorkId, 1, 0, 0, work.PageCount, false);
@@ -226,15 +289,16 @@ public static class UiAuditService
                     reader.Close(); await Task.Delay(200);
                 }
             }
-            var onlineVm = new OnlineGalleryViewModel(AppServices.Current, shell, summary);
+            using var onlineVm = new OnlineGalleryViewModel(AppServices.Current, shell, summary);
             onlineVm.ApplyDetails(details);
             onlineVm.Presentation.CoverRequest = shell.Library.SnapshotAllWorks().First(g => g.CanRead).CoverRequest;
             await Document(new OnlineGalleryPage(onlineVm, false), "online-detail", variant);
             var archiveVm = new ArchiveViewModel(AppServices.Current, shell, details);
             var archiveFixture = new EhArchivePage { Message = "选择归档格式" };
-            archiveFixture.Options.Add(new EhArchiveOption { Key = "original", Label = "原图 · 256 MB" });
-            archiveFixture.Options.Add(new EhArchiveOption { Key = "resampled", Label = "压缩图 · 120 MB" });
+            archiveFixture.Options.Add(new EhArchiveOption { Key = "org", Label = "Original", DownloadCheck = "Download Original Archive", Size = "256 MiB", Cost = "20 GP" });
+            archiveFixture.Options.Add(new EhArchiveOption { Key = "1280", Label = "1280x", Size = "120 MiB", Cost = "Free" });
             archiveVm.ApplyPage(archiveFixture);
+            archiveVm.RequestCommand.Execute(null);
             await Document(new ArchivePage(archiveVm, false), "archive", variant);
             var torrentVm = new TorrentViewModel(AppServices.Current, details);
             torrentVm.Items.Add(new TorrentItemViewModel(new EhTorrent { Name = "synthetic-gallery.torrent", Size = "256 MB", Seeds = 12, Peers = 3, Uploader = "audit-user", Posted = "2026-01-01" }));
@@ -289,6 +353,11 @@ public static class UiAuditService
             window.SetPaneOpenForAudit(width > 920);
             await Document(new MangaTranslationSettingsPage(shell.MangaTranslationSettings),
                 "settings-manga-translation", FormattableString.Invariant($"{themeName}-{width:0}x{height:0}"));
+            using var detail = new OnlineGalleryViewModel(AppServices.Current, shell, summary);
+            detail.ApplyDetails(details);
+            detail.Presentation.CoverRequest = shell.Library.SnapshotAllWorks().First(g => g.CanRead).CoverRequest;
+            await Document(new OnlineGalleryPage(detail, false), "online-detail",
+                FormattableString.Invariant($"{themeName}-{width:0}x{height:0}"));
         }
 
         await File.WriteAllTextAsync(Path.Combine(output, "audit.json"), JsonSerializer.Serialize(report, ReaderJsonContext.Default.UiAuditReport));

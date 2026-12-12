@@ -25,7 +25,7 @@ using SkiaSharp;
 
 namespace EhViewerForPc.ImageSearch.Ui.Tests;
 
-public sealed class OnlineParityIntegrationTests
+public sealed partial class OnlineParityIntegrationTests
 {
     [AvaloniaTheory]
     [InlineData(EhSite.EHentai, EhSite.ExHentai, 1240, 800, false, false)]

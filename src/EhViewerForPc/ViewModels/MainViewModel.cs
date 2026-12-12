@@ -632,6 +632,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var item in _all) item.ApplyProgress(GalleryItemViewModel.LoadProgress(_services.Progress, item.Info));
     }
 
+    internal void RefreshFavoriteProgress(IReadOnlySet<long> gids)
+    {
+        bool changed = false;
+        foreach (var item in _all)
+        {
+            if (item.Gid is not long gid || !gids.Contains(gid)) continue;
+            item.ApplyProgress(GalleryItemViewModel.LoadProgress(_services.Progress, item.Info));
+            changed = true;
+        }
+        if (changed) ApplyFilterIfNeeded();
+    }
+
     public void RefreshWorkProgress(string workId)
     {
         bool found = false;

@@ -69,7 +69,7 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         Online = new OnlineFeedViewModel(services, this, OnlineFeedMode.Front, "在线浏览",
             "E-Hentai / ExHentai 首页、热门、订阅与排行");
         Favorites = new OnlineFeedViewModel(services, this, OnlineFeedMode.Favorites, "收藏夹",
-            "按 E-Hentai 收藏分类浏览，登录后可用");
+            "本地收藏与站点收藏分组");
         Bookmarks = new BookmarksViewModel(services, () => Online.CanBookmarkCurrent ? Online.CurrentRequest : null);
         Online.BookmarksRequested += (_, _) => ShowBookmarks();
         Online.BookmarksChanged += (_, _) => Bookmarks.Reload();
@@ -87,7 +87,7 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
             Navigate("online");
         };
         Bookmarks.Changed += (_, _) => { Online.RefreshBookmarks(); };
-        History = new HistoryViewModel(services, Library);
+        History = new HistoryViewModel(services, Library, this);
         History.OnlineRequested += (_, summary) => OpenGallery(summary);
         History.OpenLibraryRequested += (_, _) => Navigate("library");
         History.OpenSiteHistoryRequested += (_, _) =>
@@ -131,6 +131,8 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
     }
 
     public event EventHandler<EhGallerySummary>? GalleryRequested;
+    public event Action<EhSite, string>? MyTagsRequested;
+    public event EventHandler<OnlineCardReadRequest>? CardReadRequested;
     public event EventHandler<NavItem>? NavigationRequested;
     public event EventHandler? LocalStateChanged;
     public event EventHandler? BookmarksRequested;
@@ -331,6 +333,9 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
     {
         switch (page)
         {
+            case OnlineFeedViewModel { IsLocalFavorites: true, Selecting: false } localFavorites:
+                _ = localFavorites.LoadAsync(reset: true);
+                break;
             case OnlineFeedViewModel feed when feed.Items.Count == 0 && !feed.IsBusy && !feed.IsEditingBookmark:
                 _ = feed.LoadAsync(reset: true);
                 break;
@@ -367,6 +372,7 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
     {
         EhSite next = _services.Online.Site == EhSite.EHentai ? EhSite.ExHentai : EhSite.EHentai;
         _services.Online.SwitchSite(next);
+        Online.ResetLinkedSite();
         _services.TrySaveSettings(out _);
         RaiseAccount();
 
@@ -411,6 +417,35 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
 
     public void OpenGallery(EhGallerySummary summary) => GalleryRequested?.Invoke(this, summary);
 
+    public void OpenMyTags(EhSite site, string term = "") => MyTagsRequested?.Invoke(site, term);
+
+    public void HideTagLocally(string term)
+    {
+        if (_disposed || Settings.IsSaving) return;
+        Notify(Settings.AddHiddenTag(term) ? $"已加入本机过滤，刷新列表生效 · {term}" : "已存在相同的隐藏规则");
+    }
+
+    public void ReadOnline(EhGallerySummary summary, int? page = null, string? pageHash = null) =>
+        CardReadRequested?.Invoke(this, new(summary, page, pageHash));
+
+    public void SearchOnline(EhSite site, EhSearchRequest request)
+    {
+        Navigate("online");
+        Online.RunLinkedSearch(site, request);
+    }
+
+    public Task PrepareCoverSearchAsync(RemoteImageRequest cover, long gid)
+    {
+        if (Online.IsLoadingImage)
+        {
+            Notify("上一张图片仍在读取，请稍后重试");
+            return Task.CompletedTask;
+        }
+        Navigate("online");
+        Online.ShowAdvanced = true;
+        return Online.LoadCoverAsync(cover, gid);
+    }
+
     public bool HasLocalCopy(long gid, bool requireComplete = true) => requireComplete ? Library.HasLocalCopy(gid) : Library.TryGetAnyLocalCopy(gid, out _);
 
     public bool OpenLocal(long gid, bool allowIncomplete = false)
@@ -438,15 +473,25 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         }
     }
 
-    public Task DownloadAsync(EhGallerySummary summary) => EnqueueDownloadAsync(new EhGalleryDetails
+    public void RefreshFavoriteBadges(IReadOnlySet<long> gids, bool? cloud = null)
     {
-        Gid = summary.Gid,
-        Token = summary.Token,
-        Title = summary.Title,
-        Category = summary.Category,
-        ThumbUrl = summary.ThumbUrl,
-        Pages = summary.Pages,
-    }, _services.Settings.ImageQuality, needsGalleryDetails: true);
+        if (_disposed) return;
+        foreach (var item in Online.Items.Concat(Favorites.Items))
+        {
+            if (!gids.Contains(item.Gid)) continue;
+            if (cloud.HasValue) item.SetCloudFavorite(cloud.Value);
+            else item.ApplyProgress(_services.Progress.Get(item.Gid.ToString()));
+        }
+        if (!cloud.HasValue)
+        {
+            Library.RefreshFavoriteProgress(gids);
+            if (Favorites.IsLocalFavorites && !Favorites.Selecting) _ = Favorites.ReloadAsync();
+            LocalStateChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public Task DownloadAsync(EhGallerySummary summary) => EnqueueDownloadAsync(EhGalleryDetails.ForDownload(summary),
+        _services.Settings.ImageQuality, needsGalleryDetails: true);
 
     public Task DownloadDetailsAsync(EhGalleryDetails details, ImageQuality quality)
         => EnqueueDownloadAsync(details, quality, needsGalleryDetails: false);

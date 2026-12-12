@@ -402,6 +402,22 @@ public sealed class ReaderRetryIntegrationTests
     }
 
     [AvaloniaFact]
+    public async Task MissingGalleryTokenOnlyReloadsTheRequestedFile()
+    {
+        using var fixture = new Fixture();
+        fixture.Info.Token = string.Empty;
+        using var reader = new ReaderViewModel(fixture.Services, fixture.Info, initialPageNumber: 2);
+        Assert.False(reader.CanRedownload);
+        File.WriteAllBytes(Path.Combine(fixture.Folder, "00000002.png"), fixture.Handler.Image);
+        var snapshot = fixture.Snapshot();
+        await reader.RetryCurrentCommand.ExecuteAsync(null);
+        Assert.False(reader.IsCurrentPageMissing);
+        Assert.Contains("只能重新载入本地文件", reader.RestoreHint);
+        Assert.Empty(fixture.Handler.Requests);
+        Assert.Equal(snapshot, fixture.Snapshot());
+    }
+
+    [AvaloniaFact]
     public async Task OrdinaryFolderRetryReloadsFilesWithoutInventingAnOnlinePage()
     {
         using var fixture = new Fixture();

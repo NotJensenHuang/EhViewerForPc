@@ -87,6 +87,11 @@ public sealed class ProgressStore
         }
     }
 
+    public string[] FavoriteIds()
+    {
+        lock (_gate) return _entries.Where(p => p.Value.Favorite).Select(p => p.Key).ToArray();
+    }
+
     public void Set(string stableId, ReadingProgress progress)
     {
         lock (_gate)
@@ -190,6 +195,19 @@ public sealed class ProgressStore
         lock (_gate)
         {
             if (_entries.TryGetValue(workId, out var progress)) { progress.HiddenFromHistory = true; _dirty = true; }
+        }
+    }
+
+    public void HideHistoryThrough(DateTime cutoffUtc)
+    {
+        lock (_gate)
+        {
+            foreach (var progress in _entries.Values)
+            {
+                if (progress.HiddenFromHistory || progress.LastReadUtc == default || progress.LastReadUtc > cutoffUtc) continue;
+                progress.HiddenFromHistory = true;
+                _dirty = true;
+            }
         }
     }
 

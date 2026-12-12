@@ -17,6 +17,7 @@ public static class EhUrls
     public static string Login => ForumsBase + "/index.php?act=Login&CODE=01";
 
     public static string Home(EhSite site) => Base(site) + "/";
+    public static string MyTags(EhSite site) => Base(site) + "/mytags";
 
     /// <summary>Account home page; carries the current Image Limits reading.</summary>
     public static string HomePage(EhSite site) => Base(site) + "/home.php";
@@ -87,14 +88,24 @@ public static class EhUrls
         ? "https://upld.exhentai.org/upld/image_lookup.php"
         : "https://upld.e-hentai.org/image_lookup.php";
 
-    public static string Favorites(EhSite site, int slot, EhSearchRequest? request, int page)
+    public static string Favorites(EhSite site, int slot, EhSearchRequest? request, int page,
+        string? order = null, DateOnly? seek = null)
     {
-        var builder = new StringBuilder(Base(site));
-        builder.Append("/favorites.php?favcat=").Append(slot < 0 ? "favorites" : slot.ToString());
-        if (page > 0) builder.Append("&page=").Append(page);
+        var builder = new StringBuilder(Base(site)).Append("/favorites.php");
+        char separator = '?';
+        void Append(string key, string value)
+        {
+            builder.Append(separator).Append(key).Append('=').Append(value);
+            separator = '&';
+        }
+        if (slot is >= 0 and <= 9) Append("favcat", slot.ToString());
+        if (order is "f" or "p") Append("inline_set", "fs_" + order);
+        if (seek.HasValue) Append("seek", seek.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        else if (page > 0) Append("page", page.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (request is not null && request.Query.Trim().Length > 0)
         {
-            builder.Append("&f_search=").Append(Uri.EscapeDataString(request.Query.Trim()));
+            Append("f_search", Uri.EscapeDataString(request.Query.Trim()));
+            builder.Append("&sn=on&st=on&sf=on");
         }
 
         return builder.ToString();
@@ -120,9 +131,9 @@ public static class EhUrls
     public static string Archiver(EhSite site, long gid, string token) =>
         $"{Base(site)}/archiver.php?gid={gid}&token={token}";
 
-    /// <summary>Archiver endpoint for one option; the option key is echoed as <c>or</c>.</summary>
+    /// <summary>表单带有 or 令牌时才回传，不能用画质键代替令牌。</summary>
     public static string ArchiveRequest(EhSite site, long gid, string token, string or) =>
-        $"{Base(site)}/archiver.php?gid={gid}&token={token}&or={Uri.EscapeDataString(or)}";
+        Archiver(site, gid, token) + (or.Length == 0 ? "" : "&or=" + Uri.EscapeDataString(or));
 
     /// <summary>The site's H@H client management page.</summary>
     public static string HathClient(EhSite site) => Base(site) + "/hathdler.php";
@@ -159,7 +170,7 @@ public static class EhUrls
 
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || !uri.IsWellFormedOriginalString() ||
             uri.Scheme is not ("http" or "https") || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
-            uri.Host is not ("e-hentai.org" or "exhentai.org")) return false;
+            uri.Host is not ("e-hentai.org" or "exhentai.org" or "lofi.e-hentai.org")) return false;
 
         ReadOnlySpan<char> path = uri.AbsolutePath.AsSpan();
         if (!path.StartsWith("/g/", StringComparison.OrdinalIgnoreCase)) return false;

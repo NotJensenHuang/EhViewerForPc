@@ -200,7 +200,36 @@
             </StackPanel>
           </Border>
 
+          <TextBlock Classes="group-title" Text="在线详情" />
+          <controls:SettingsRow Header="显示评论区" Description="立即生效，关闭后保留当前草稿。">
+            <controls:SettingsRow.Action>
+              <ToggleSwitch IsChecked="{Binding ShowGalleryComments}" OnContent="" OffContent="" AutomationProperties.Name="显示评论区" />
+            </controls:SettingsRow.Action>
+          </controls:SettingsRow>
+          <controls:SettingsRow Header="显示评分区" Description="立即生效，同时控制详情中的均分和评分操作。">
+            <controls:SettingsRow.Action>
+              <ToggleSwitch IsChecked="{Binding ShowGalleryRating}" OnContent="" OffContent="" AutomationProperties.Name="显示评分区" />
+            </controls:SettingsRow.Action>
+          </controls:SettingsRow>
+          <Border Classes="settings-row">
+            <StackPanel Spacing="8">
+              <SelectableTextBlock Text="评论用户黑名单" FontWeight="SemiBold" />
+              <SelectableTextBlock Text="按完整用户名区分大小写，仅在本机隐藏评论，立即生效。" Classes="caption" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Text="{Binding BlockedUserInput}" PlaceholderText="用户名" AutomationProperties.Name="要屏蔽的评论用户" />
+                <Button Grid.Column="1" Content="屏蔽用户" Command="{Binding AddBlockedUserCommand}" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasBlockedUsers}">
+                <ComboBox ItemsSource="{Binding BlockedUsers}" SelectedItem="{Binding SelectedBlockedUser}"
+                          PlaceholderText="选择已屏蔽的用户" HorizontalAlignment="Stretch" AutomationProperties.Name="已屏蔽的评论用户" />
+                <Button Grid.Column="1" Content="解除屏蔽" Command="{Binding UnblockUserCommand}" />
+              </Grid>
+              <SelectableTextBlock Text="{Binding BlockStatus}" Classes="caption" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
           <TextBlock Classes="group-title" Text="列表过滤" />
+          <SelectableTextBlock Classes="caption" TextWrapping="Wrap"
+              Text="标题按包含匹配，上传者和标签按完整名称匹配。可填 artist:alice 限定标签，或 artist: 匹配整个命名空间。列表未提供标签时，标签规则不命中。" />
           <controls:SettingsRow Header="过滤规则" Description="{Binding FilterStatus}">
             <controls:SettingsRow.Action>
               <Button Content="添加规则" Command="{Binding AddFilterCommand}" />
@@ -225,6 +254,12 @@
           </ItemsControl>
 
           <TextBlock Classes="group-title" Text="收藏分类命名" />
+          <controls:SettingsRow Header="默认收藏夹" Description="下次启动时优先打开此分组。云端分类也用于预选新收藏，仍需确认。">
+            <controls:SettingsRow.Action>
+              <ComboBox ItemsSource="{Binding DefaultFavoriteOptions}" SelectedIndex="{Binding DefaultFavoriteIndex}"
+                        Width="150" AutomationProperties.Name="默认收藏夹" />
+            </controls:SettingsRow.Action>
+          </controls:SettingsRow>
           <SelectableTextBlock Text="{Binding FavoriteSlotStatus}" Classes="caption" TextWrapping="Wrap" Margin="2,0,0,0" />
           <ItemsControl ItemsSource="{Binding FavoriteSlots}">
             <ItemsControl.ItemsPanel>

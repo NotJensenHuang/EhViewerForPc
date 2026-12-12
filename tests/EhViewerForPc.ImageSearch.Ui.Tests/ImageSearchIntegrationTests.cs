@@ -38,6 +38,8 @@ public sealed class ImageSearchIntegrationTests
         try
         {
             window.Show(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            // ItemsRepeater 在首帧布局之后才可能生成卡片。等待实际控件，再核对唯一性和进度。
+            await WaitForAsync(() => window.GetVisualDescendants().OfType<FAProgressRing>().Any(r => ReferenceEquals(r.DataContext, item)));
             var ring = window.GetVisualDescendants().OfType<FAProgressRing>().Single(r => ReferenceEquals(r.DataContext, item));
             Assert.Equal(.6, ring.Value, 3); Assert.Contains("3/5", item.DownloadStatusText);
         }
@@ -582,6 +584,8 @@ public sealed class ImageSearchIntegrationTests
         using var scope = new Fixture(); var copies = scope.CreateCopies();
         scope.Services.Settings.ImageSearch.Enabled = true;
         var snapshot = copies.Select(g => new ImageSearchGallery(g.SourceId, g.StableId, g.WorkId, g.FolderPath)).ToArray();
+        // 索引有独立的预算。前一窗口的位图可在建库期间释放，进程合计数允许下降。
+        Assert.Equal(0, ImageMemoryBudget.IndexUsedBytes);
         long before = ImageMemoryBudget.UsedBytes;
         var built = await scope.Services.ImageSearch.BuildAsync(snapshot, null, CancellationToken.None,
             options: new IndexBuildOptions { Workers = workers, BatchSize = 5, WorkingSetBytes = 64L * 1024 * 1024, UseGpu = false });
@@ -590,7 +594,8 @@ public sealed class ImageSearchIntegrationTests
         Assert.Equal(workers, statistics.Workers);
         Assert.InRange(statistics.PeakWorkspaceBytes, 1, statistics.WorkingSetLimit);
         Assert.Equal(2, statistics.CommittedBatches);
-        Assert.Equal(before, ImageMemoryBudget.UsedBytes);
+        Assert.Equal(0, ImageMemoryBudget.IndexUsedBytes);
+        Assert.InRange(ImageMemoryBudget.UsedBytes, 0, before);
         string pointer = Path.Combine(scope.Services.ImageSearch.DirectoryPath, "current.json");
         byte[] published = File.ReadAllBytes(pointer);
         var updated = await scope.Services.ImageSearch.BuildAsync(snapshot, null, CancellationToken.None);

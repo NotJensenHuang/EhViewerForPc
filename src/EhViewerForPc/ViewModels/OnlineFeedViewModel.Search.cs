@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EhViewerForPc.Core.Models;
 using EhViewerForPc.Core.Online;
+using EhViewerForPc.Services;
 
 namespace EhViewerForPc.ViewModels;
 
@@ -13,6 +14,7 @@ public sealed partial class OnlineFeedViewModel
     private bool _imageResults;
     private bool _disposed;
     private byte[]? _imageJpeg;
+    private CancellationTokenSource? _imageLoad;
     private SavedSearchEntry? _editingBookmark;
     /// <summary>Raised to persist an edited bookmark's complete form.</summary>
     public event Action<SavedSearchEntry, EhSearchRequest>? BookmarkOptionsSaved;
@@ -107,6 +109,7 @@ public sealed partial class OnlineFeedViewModel
     /// <summary>Opens a saved list state directly, including popular, subscription and ranking modes.</summary>
     public Task OpenBookmarkAsync(SavedSearchEntry entry)
     {
+        _linkedSite = null;
         _imageResults = false; _searchRequest = entry.ToRequest(); RestoreFeedTab(_searchRequest.Mode); ApplyRequest(_searchRequest);
         ShowAdvanced = false;
         SetSearchMode(true); OnPropertyChanged(nameof(SearchResultText));
@@ -142,28 +145,54 @@ public sealed partial class OnlineFeedViewModel
     }
 
     /// <summary>Normalizes a selected image on a worker thread; selecting alone never uploads it.</summary>
-    public async Task LoadSearchImageAsync(string path)
+    public Task LoadSearchImageAsync(string path) =>
+        PrepareImageAsync(Path.GetFileName(path), _ => Task.FromResult<string?>(path));
+
+    internal Task LoadCoverAsync(RemoteImageRequest cover, long gid) =>
+        PrepareImageAsync($"画廊 #{gid} 的封面", token => cover.GetFileAsync(token));
+
+    private async Task PrepareImageAsync(string name, Func<CancellationToken, Task<string?>> resolve)
     {
         if (IsLoadingImage || _disposed) return;
-        if (IsBusy) { _requestGeneration++; _cancellation?.Cancel(); IsBusy = false; }
+        if (IsBusy)
+        {
+            _requestGeneration++;
+            _cancellation?.Cancel();
+            IsBusy = false;
+        }
+        using var load = new CancellationTokenSource();
+        _imageLoad = load;
+        _imageJpeg = null;
         IsLoadingImage = true;
+        ImageName = $"正在读取{name}…";
+        ShowImageLookup = true;
         try
         {
-            var jpeg = await Task.Run(() =>
+            var jpeg = await Task.Run(async () =>
             {
+                string path = await resolve(load.Token).ConfigureAwait(false) ?? throw new InvalidDataException("图片不可用");
+                load.Token.ThrowIfCancellationRequested();
                 var gray = ImageSearch.GrayImage.ReadFile(path);
                 using var bitmap = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(gray.Width, gray.Height, SkiaSharp.SKColorType.Gray8));
                 System.Runtime.InteropServices.Marshal.Copy(gray.Pixels, 0, bitmap.GetPixels(), gray.Pixels.Length);
                 using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
                 using var encoded = image.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
-                return encoded.ToArray();
-            });
+                return encoded?.ToArray() ?? throw new InvalidDataException("无法转换图片");
+            }, load.Token);
             if (_disposed) return;
-            _imageJpeg = jpeg; ImageName = Path.GetFileName(path); ShowImageLookup = true;
+            _imageJpeg = jpeg;
+            ImageName = name;
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
-        { _imageJpeg = null; ImageName = "读取图片失败：" + error.Message; }
-        finally { IsLoadingImage = false; }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+            ArgumentException or HttpRequestException or EhException or OperationCanceledException)
+        {
+            if (!_disposed) ImageName = "读取图片失败：" + error.Message;
+        }
+        finally
+        {
+            _imageLoad = null;
+            if (!_disposed) IsLoadingImage = false;
+        }
     }
 
     [RelayCommand] private async Task SearchImageAsync()
@@ -176,8 +205,12 @@ public sealed partial class OnlineFeedViewModel
         try
         {
             var page = await _services.Online.SearchImageAsync(_imageJpeg, ImageSimilar, ImageCoversOnly, ImageIncludeExpunged, token);
+            await PrepareFiltersAsync(page, token);
             token.ThrowIfCancellationRequested(); if (generation != _requestGeneration) return;
-            _imageResults = true; SetSearchMode(true); ApplyPage(page, page.SourceUrl, reset: true);
+            _imageResults = true;
+            _imageResultName = ImageName;
+            SetSearchMode(true);
+            ApplyPage(page, page.SourceUrl, reset: true);
             OnPropertyChanged(nameof(SearchResultText));
         }
         catch (OperationCanceledException) { if (generation == _requestGeneration) StatusText = "图片搜索已取消或超时。"; }
@@ -188,7 +221,17 @@ public sealed partial class OnlineFeedViewModel
     [RelayCommand] private void CancelSearch() => _cancellation?.Cancel();
 
     /// <summary>Cancels pending network operations and releases query image bytes.</summary>
-    public void Dispose() { _disposed = true; _requestGeneration++; _cancellation?.Cancel(); _cancellation?.Dispose(); _cancellation = null; _imageJpeg = null; }
+    public void Dispose()
+    {
+        _disposed = true;
+        _requestGeneration++;
+        _imageLoad?.Cancel();
+        _batchCancellation?.Cancel();
+        _cancellation?.Cancel();
+        _cancellation?.Dispose();
+        _cancellation = null;
+        _imageJpeg = null;
+    }
 }
 
 /// <summary>Displays a translated tag while retaining its canonical search term.</summary>

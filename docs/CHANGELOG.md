@@ -1,5 +1,33 @@
 # 变更记录
 
+## 2026-12-12 评论屏蔽、站点标签、收藏多选和阅读历史
+
+- `AppSettings.cs`、`SettingsViewModel.Gallery.cs`、`OnlineGalleryViewModel.cs` 支持按完整用户名屏蔽评论、管理名单和分别隐藏评论、评分。设置变化同步到已打开的详情。
+- `EhClient.UserTags.cs`、`UserTagsPage.axaml`、`GalleryDetailsView.axaml` 增加站点标签列表、搜索、确认关注、隐藏和删除，支持复制原始标签和添加本机过滤。
+- `EhParser.Favorites.cs`、`EhUrls.cs`、`OnlineFeedViewModel.FavoriteNavigation.cs` 增加云端分组名称和数量、排序、跳转、随机打开及默认收藏夹。
+- `WorkRecord.cs`、`OnlineFeedViewModel.LocalFavorites.cs`、`OnlineGalleryPage.axaml` 复用作品级收藏，保留在线作品的来源站点，无需先下载。
+- `OnlineFeedViewModel.Batch.cs`、`EhClient.FavoriteBatch.cs`、`DownloadManager.Batch.cs` 支持勾选已加载画廊，确认后批量下载、移出、移动云端分类或跨本地与云端复制，保留未确认项供核对。
+- `HistoryViewModel.cs`、`HistoryPage.axaml`、`SettingsStore.cs` 支持限制显示数量、右键收藏和下载，以及确认清空本机历史。保留进度、收藏和文件。
+
+## 2026-12-12 在线详情选页、版本导航、封面搜索与阅读重试
+
+- `EhParser.cs`、`EhModels.cs` 解析父画廊、站点新版、缩略图地址、合图偏移和首组实际范围，过滤不属于当前画廊的页引用。
+- `OnlineGalleryPage.axaml`、`OnlineGalleryViewModel.Previews.cs`、`PreviewSheet.cs` 提供按组展开、翻组、跳组和失败重试。可见缩略图共享合图解码，收起时取消待处理的加载。
+- `OnlinePageIndex.cs`、`OnlineSupport.cs`、`MainWindow.axaml.cs` 复用预览页引用，按作品原始页号进入阅读器，修正首次跳到后续组和末组不足一组时的定位。
+- `GalleryDetailsView.axaml`、`GalleryDetailsViewModel.cs`、`OnlineGalleryViewModel.Actions.cs` 支持单项复制、放大封面、打开父画廊和新版，以及按分类、上传者或相似标题搜索。
+- `OnlineImageService.cs`、`OnlineFeedViewModel.Search.cs`、`OnlineFeedViewModel.cs`、`ShellViewModel.cs` 和 `OnlineFeedPage.axaml` 复用封面缓存准备在线搜图，刷新结果不会自动上传。
+- `EhClient.cs`、`OnlineGalleryViewModel.cs` 支持半星选择和确认评分，校验返回的均分与人数，无法确认时保留之前的评分。
+- `AppServices.LocalDownloads.cs`、`ReaderSources.cs`、`ReaderViewModel.cs`、`ReaderPage.axaml` 恢复无有效站点信息副本的只读重载，在现有页面重试失败时显示错误并保留原文件。
+
+## 2026-12-12 修复评论链接与编辑、归档下载和在线列表行为
+
+- `EhParser.Comments.cs`、`CommentBody.cs`、`OnlineGalleryPage.axaml` 保留正文格式、链接与编辑时间，支持鼠标、键盘和含地址的整条复制。
+- `EhClient.Comments.cs`、`OnlineGalleryViewModel.cs` 按评论 ID 获取编辑原文，保留草稿，按权限处理发布、投票和撤票。
+- `OnlineGalleryViewModel.Links.cs`、`MainWindow.axaml.cs` 将搜索和评论中的站内链接分派到详情、列表或指定阅读页。
+- `EhParser.cs`、`EhClient.cs`、`ArchiveViewModel.cs`、`ArchivePage.axaml` 支持表单内外的归档选项，区分普通直下与 H@H，核对费用与目标后确认提交。
+- `OnlineCardTemplates.axaml`、`OnlineSupport.cs` 区分右键阅读与单击详情，分别标明云端和本地收藏。
+- `EhFilter.cs`、`EhClient.FilterMetadata.cs` 将上传者和标签改为完整名称匹配，支持命名空间，按需批量补充缺失字段。原有短词规则不再匹配更长的上传者或标签名称。
+
 ## 2026-12-05 避免大号音效和短译文遮挡漫画画面
 
 - `MangaOcrSoundEffects.cs` 补充拉长的撞击词形，大号斜排音效结合画面与气泡证据判断，泡内或疑似泡内的文字保留。

@@ -33,7 +33,7 @@ public sealed class EhException : Exception
 /// a small delay because the site throttles them per account/IP and answers
 /// with a quota error when hit in parallel.
 /// </summary>
-public sealed class EhClient : IDisposable
+public sealed partial class EhClient : IDisposable
 {
     private const int ViewerThrottleMilliseconds = 260;
 
@@ -407,7 +407,13 @@ public sealed class EhClient : IDisposable
     public async Task<EhGalleryListPage> GetListAsync(string url, int pageIndex, CancellationToken cancellationToken)
     {
         string html = await GetStringAsync(url, null, cancellationToken).ConfigureAwait(false);
-        EhGalleryListPage page = EhParser.ParseGalleryList(html, Site, pageIndex);
+        EhSite site = EhUrls.HostOf(url) switch
+        {
+            "exhentai.org" => EhSite.ExHentai,
+            "e-hentai.org" => EhSite.EHentai,
+            _ => Site,
+        };
+        EhGalleryListPage page = EhParser.ParseGalleryList(html, site, pageIndex);
         if (page.Items.Count == 0 && page.StatusMessage is null)
         {
             page.StatusMessage = EhParser.DetectMessage(html) ?? "没有结果";
@@ -454,7 +460,6 @@ public sealed class EhClient : IDisposable
             throw new EhException(EhParser.DetectMessage(html) ?? "无法解析画廊详情", requiresSignIn: !IsSignedIn);
         }
 
-        details.Site = site;
         if (details.Pages <= 0)
         {
             details.Pages = await TryReadPageCountFromApiAsync(requestSite, gid, token, cancellationToken).ConfigureAwait(false);
@@ -627,7 +632,7 @@ public sealed class EhClient : IDisposable
             string html = await GetStringAsync(EhUrls.Detail(requestSite, gid, token), null, cancellationToken)
                 .ConfigureAwait(false);
             EhGalleryDetails details = EhParser.ParseGalleryDetail(html, requestSite, gid, token);
-            if (details.Title.Length == 0 && details.JapaneseTitle.Length == 0) return null;
+            if ((details.Title.Length == 0 && details.JapaneseTitle.Length == 0) || details.FavoriteName.Length == 0) return null;
 
             int slot = details.FavoriteSlot;
             if (details.IsFavorited && slot < 0)
@@ -657,7 +662,7 @@ public sealed class EhClient : IDisposable
         string url = EhUrls.Detail(requestSite, gid, token) + "?hc=1";
         string html = await GetStringAsync(url, null, cancellationToken).ConfigureAwait(false);
 
-        var details = new EhGalleryDetails { Gid = gid, Token = token };
+        var details = new EhGalleryDetails { Gid = gid, Token = token, Site = requestSite };
         EhParser.ParseComments(HtmlLite.Parse(html), details);
 
         var list = new EhCommentList
@@ -702,6 +707,8 @@ public sealed class EhClient : IDisposable
         HtmlNode document = HtmlLite.Parse(body);
         string? error = ExtractCommentError(document);
         if (error is not null) return new EhCommentActionResult { Message = error };
+        if (document.FirstDescendantById("cdiv") is null)
+            return new EhCommentActionResult { Message = "无法确认提交结果，已保留内容，请刷新核实" };
 
         return new EhCommentActionResult { Success = true, Message = editId is null ? "评论已发布" : "评论已更新" };
     }
@@ -727,7 +734,7 @@ public sealed class EhClient : IDisposable
         return null;
     }
 
-    /// <summary>Votes a comment (+1 / -1 / 0 clears) through the site's JSON API.</summary>
+    /// <summary>投票或再次提交同方向撤票。</summary>
     public async Task<EhCommentActionResult> VoteCommentAsync(
         EhGalleryDetails details,
         long commentId,
@@ -737,47 +744,26 @@ public sealed class EhClient : IDisposable
         EhSite requestSite = details.Site ?? Site;
         if (!details.CanUseApi) return new EhCommentActionResult { Message = "需要登录后才能投票" };
 
-        var json = new System.Text.Json.Nodes.JsonObject
-        {
-            ["method"] = "votecomment",
-            ["apiuid"] = details.ApiUid,
-            ["apikey"] = details.ApiKey,
-            ["gid"] = details.Gid,
-            ["token"] = details.Token,
-            ["comment_id"] = commentId,
-            ["comment_vote"] = vote,
-        };
+        var json = CommentRequest(details, commentId, "votecomment");
+        json["comment_vote"] = vote;
 
         string body = await PostJsonAsync(
                 EhUrls.Api(requestSite), json.ToJsonString(), EhUrls.Detail(requestSite, details.Gid, details.Token), cancellationToken)
             .ConfigureAwait(false);
 
-        try
-        {
-            using var document = System.Text.Json.JsonDocument.Parse(body);
-            System.Text.Json.JsonElement root = document.RootElement;
-            if (root.TryGetProperty("error", out System.Text.Json.JsonElement error))
-            {
-                return new EhCommentActionResult { Message = error.ToString() };
-            }
-
-            int score = root.TryGetProperty("comment_score", out System.Text.Json.JsonElement s) ? s.GetInt32() : 0;
-            return new EhCommentActionResult { Success = true, Score = score, Message = "投票已记录" };
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return new EhCommentActionResult { Message = "投票失败：站点返回了无法识别的内容" };
-        }
+        return EhParser.ParseCommentVote(body, commentId);
     }
 
-    /// <summary>Rates the gallery 1–5 stars (the API takes 2–10).</summary>
+    /// <summary>半星到五星，以半星为步长。站点接收 1–10 的整数。</summary>
     public async Task<(double Average, int Count, string? Error)> RateGalleryAsync(
         EhGalleryDetails details,
-        int stars,
+        double stars,
         CancellationToken cancellationToken)
     {
         EhSite requestSite = details.Site ?? Site;
         if (!details.CanUseApi) return (0, 0, "需要登录后才能评分");
+        if (!double.IsFinite(stars) || stars is < 0.5 or > 5 || stars * 2 != Math.Truncate(stars * 2))
+            throw new ArgumentOutOfRangeException(nameof(stars));
 
         var json = new System.Text.Json.Nodes.JsonObject
         {
@@ -786,7 +772,7 @@ public sealed class EhClient : IDisposable
             ["apikey"] = details.ApiKey,
             ["gid"] = details.Gid,
             ["token"] = details.Token,
-            ["rating"] = Math.Clamp(stars, 1, 5) * 2,
+            ["rating"] = (int)(stars * 2),
         };
 
         string body = await PostJsonAsync(
@@ -797,13 +783,21 @@ public sealed class EhClient : IDisposable
         {
             using var document = System.Text.Json.JsonDocument.Parse(body);
             System.Text.Json.JsonElement root = document.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return (0, 0, "站点返回了无法识别的评分结果");
             if (root.TryGetProperty("error", out System.Text.Json.JsonElement error))
             {
                 return (0, 0, error.ToString());
             }
 
-            double average = root.TryGetProperty("rating_avg", out System.Text.Json.JsonElement avg) ? avg.GetDouble() : 0;
-            int count = root.TryGetProperty("rating_cnt", out System.Text.Json.JsonElement cnt) ? cnt.GetInt32() : 0;
+            if (!root.TryGetProperty("rating_avg", out var avg) ||
+                !double.TryParse(avg.ToString(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double average) ||
+                !double.IsFinite(average) || average is < 0 or > 5 ||
+                !root.TryGetProperty("rating_cnt", out var cnt) ||
+                !int.TryParse(cnt.ToString(), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out int count))
+                return (0, 0, "未能确认评分结果，请刷新详情");
             return (average, count, null);
         }
         catch (System.Text.Json.JsonException)
@@ -852,22 +846,36 @@ public sealed class EhClient : IDisposable
         return EhParser.ParseArchivePage(html, requestSite);
     }
 
-    /// <summary>Asks the site to build an archive; <paramref name="resource"/> is an option key.</summary>
+    /// <summary>只向当前画廊所属站点提交用户确认的选项。</summary>
     public async Task<EhArchiveResult> RequestArchiveAsync(
         EhGalleryDetails details,
-        string or,
-        string resource,
+        EhArchiveOption option,
         CancellationToken cancellationToken)
     {
         EhSite requestSite = details.Site ?? Site;
         if (!IsSignedIn) return new EhArchiveResult { Message = "归档下载需要登录 E-Hentai 账号" };
 
-        string url = EhUrls.ArchiveRequest(requestSite, details.Gid, details.Token, or);
-        var form = new Dictionary<string, string> { ["hathdl_xres"] = resource };
-        string body = await PostFormAsync(url, form, EhUrls.Detail(requestSite, details.Gid, details.Token), cancellationToken)
+        string url = EhUrls.ArchiveRequest(requestSite, details.Gid, details.Token, option.Or);
+        string body = await PostFormAsync(url, ArchiveFields(option), details.ArchiveUrl.Length > 0
+                ? details.ArchiveUrl : EhUrls.Archiver(requestSite, details.Gid, details.Token), cancellationToken)
             .ConfigureAwait(false);
-        return EhParser.ParseArchiveResult(body, requestSite);
+        if (option.IsDirect && EhParser.ArchiveContinuation(body, new Uri(url)) is { } next)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, next);
+            request.Headers.Referrer = new Uri(EhUrls.Home(requestSite));
+            using var response = await _web.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            Uri final = response.RequestMessage?.RequestUri ?? next;
+            if (!EhParser.IsArchiveHost(final)) throw new EhException("归档下载节点不受支持，请在站点核实");
+            body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return EhParser.ParseArchiveResult(body, requestSite, true, final);
+        }
+        return EhParser.ParseArchiveResult(body, requestSite, option.IsDirect);
     }
+
+    internal static Dictionary<string, string> ArchiveFields(EhArchiveOption option) => option.IsDirect
+        ? new() { ["dltype"] = option.Key, ["dlcheck"] = option.DownloadCheck }
+        : new() { ["hathdl_xres"] = option.Key };
 
     public Task DownloadArchiveToFileAsync(
         string url,
@@ -885,7 +893,7 @@ public sealed class EhClient : IDisposable
         EhSite requestSite = site ?? Site;
         string url = EhUrls.PageList(requestSite, gid, token, pageIndex);
         string html = await GetStringAsync(url, null, cancellationToken).ConfigureAwait(false);
-        if (!EhParser.TryParsePageList(html, requestSite, pageIndex, out EhPageList list, out string? error))
+        if (!EhParser.TryParsePageList(html, requestSite, pageIndex, out EhPageList list, out string? error, gid))
         {
             throw new EhException(error ?? "无法解析页面列表", requiresSignIn: !IsSignedIn);
         }
@@ -1131,7 +1139,14 @@ public sealed class EhClient : IDisposable
                 throw new EhException("下载结果为空，请重试");
             if (imageAccept && !ImageSignature.IsValidFile(tempPath))
                 throw new EhException($"下载结果不是完整的受支持图片（{ImageSignature.DescribeFile(tempPath)}）");
-            File.Move(tempPath, targetPath, overwrite: true);
+            if (!imageAccept)
+            {
+                using var archive = File.OpenRead(tempPath);
+                if (await archive.ReadAsync(buffer.AsMemory(0, 4), cancellationToken).ConfigureAwait(false) != 4 ||
+                    !buffer.AsSpan(0, 4).SequenceEqual("PK\u0003\u0004"u8))
+                    throw new EhException("站点未返回 ZIP 文件，请刷新归档页面");
+            }
+            File.Move(tempPath, targetPath, overwrite: imageAccept);
         }
         finally
         {

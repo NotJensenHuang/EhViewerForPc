@@ -34,10 +34,10 @@ public static partial class EhParser
     [GeneratedRegex(@"[?&]p=(\d+)", RegexOptions.CultureInvariant)]
     private static partial Regex PageParamRegex();
 
-    [GeneratedRegex(@"of\s+([0-9,]+)\s+images", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:(\d[\d,]*)\s*-\s*(\d[\d,]*)\s+)?of\s+([0-9,]+)\s+images", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TotalImagesRegex();
 
-    [GeneratedRegex(@"width:\s*(\d+)px;\s*height:\s*(\d+)px", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"width\s*:\s*(\d+)px;\s*height\s*:\s*(\d+)px", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ThumbBoxRegex();
 
     [GeneratedRegex(@"nl\('([^']+)'\)", RegexOptions.CultureInvariant)]
@@ -67,8 +67,21 @@ public static partial class EhParser
     [GeneratedRegex(@"[?&]or=([^&""]*)", RegexOptions.CultureInvariant)]
     private static partial Regex ArchiveOrRegex();
 
-    [GeneratedRegex(@"do_hathdl\('([^']+)'\)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("""\bdo_hathdl\(\s*['"]([a-z0-9]+)['"]\s*\)""", RegexOptions.CultureInvariant)]
     private static partial Regex ArchiveKeyRegex();
+
+    [GeneratedRegex(@"(?:^|;)\s*background-color\s*:\s*rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*[,)]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CloudFavoriteColorRegex();
+
+    private static bool HasCloudFavorite(HtmlNode scope, long gid)
+    {
+        string? style = scope.FirstDescendantById("posted_" + gid)?.GetAttribute("style");
+        if (string.IsNullOrEmpty(style)) return false;
+        Match match = CloudFavoriteColorRegex().Match(style);
+        return match.Success && (match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value) is
+            ("0","0","0") or ("240","0","0") or ("240","160","0") or ("208","208","0") or ("0","128","0") or
+            ("144","240","64") or ("64","176","240") or ("0","0","240") or ("80","0","128") or ("224","128","224");
+    }
 
     [GeneratedRegex(@"You must have a H@H client assigned to your account to use this feature\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HathClientRequiredRegex();
@@ -79,6 +92,7 @@ public static partial class EhParser
     {
         var page = new EhGalleryListPage { PageIndex = pageIndex };
         HtmlNode document = HtmlLite.Parse(html);
+        if (html.Contains("favcat=", StringComparison.OrdinalIgnoreCase)) ParseFavoriteGroups(document, page);
 
         var seen = new HashSet<long>();
         foreach (HtmlNode anchor in document.Descendants("a"))
@@ -93,6 +107,7 @@ public static partial class EhParser
             HtmlNode scope = container ?? anchor.Parent ?? anchor;
             var summary = new EhGallerySummary
             {
+                Site = site,
                 Gid = gid,
                 Token = token,
                 Title = ExtractTitle(scope, anchor),
@@ -102,6 +117,7 @@ public static partial class EhParser
                 Rating = ExtractListRating(scope),
                 Posted = ExtractPosted(scope),
                 Uploader = ExtractUploader(scope),
+                IsCloudFavorite = HasCloudFavorite(scope, gid),
             };
 
             EhCategory? category = EhCategories.Parse(summary.Category);
@@ -111,7 +127,7 @@ public static partial class EhParser
             page.Items.Add(summary);
         }
 
-        HtmlNode? next = document.FirstDescendantById("dnext");
+        HtmlNode? next = document.FirstDescendantById("dnext") ?? document.FirstDescendantById("unext");
         string nextHref = next?.GetAttribute("href") ?? string.Empty;
         if (nextHref.Length == 0)
         {
@@ -250,11 +266,10 @@ public static partial class EhParser
 
         foreach (HtmlNode node in scope.Descendants())
         {
-            if (!node.HasClass("gt") && !node.HasClass("gtl")) continue;
+            if (!node.HasClass("gt") && !node.HasClass("gtl") && !node.HasClass("gtw")) continue;
             string title = node.GetAttribute("title").Trim();
             string value = title.Length > 0 ? title : Clean(node.InnerText);
             if (value.Length > 0 && seen.Add(value)) tags.Add(value);
-            if (tags.Count >= 40) break;
         }
 
         return tags;
@@ -267,6 +282,7 @@ public static partial class EhParser
         HtmlNode document = HtmlLite.Parse(html);
         var details = new EhGalleryDetails
         {
+            Site = site,
             Gid = gid,
             Token = token,
             Title = Clean(document.FirstDescendantById("gn")?.InnerText ?? string.Empty),
@@ -298,6 +314,8 @@ public static partial class EhParser
                 string label = Clean(cells[0].InnerText).TrimEnd(':');
                 string value = Clean(cells[1].InnerText);
                 ApplyDetailField(details, label, value);
+                if (label.Equals("Parent", StringComparison.OrdinalIgnoreCase) && cells[1].FirstDescendant("a") is { } parent)
+                    details.ParentGallery = RelatedGallery(details, parent);
             }
         }
 
@@ -356,7 +374,32 @@ public static partial class EhParser
         // from #favoritelink. Details parsed here keep FavoriteSlot at -1 and the
         // client fills it in only when it needs to preselect the slot combo.
         ParseFavoriteState(document, details);
+        if (document.FirstDescendantById("gnd") is { } versions)
+        {
+            foreach (HtmlNode anchor in versions.Descendants("a"))
+            {
+                var version = RelatedGallery(details, anchor);
+                if (version != null && !details.NewVersions.Any(v => v.Gid == version.Gid))
+                    details.NewVersions.Add(version);
+            }
+        }
+        // 详情已包含第一个预览分组，不再次解析 HTML，也不需要重复请求画廊。
+        if (ReadPreviews(document, site, 0, gid, details.Pages) is { Pages.Count: > 0 } first)
+        {
+            details.FirstPreview = first;
+            if (details.Pages == 0) details.Pages = first.TotalPages;
+        }
         return details;
+    }
+
+    private static EhGallerySummary? RelatedGallery(EhGalleryDetails current, HtmlNode anchor)
+    {
+        var origin = new Uri(EhUrls.Detail(current.Site ?? EhSite.EHentai, current.Gid, current.Token));
+        Uri? link = WebLink(origin, anchor.GetAttribute("href"));
+        if (link == null || !EhUrls.TryParseGalleryUrl(link.AbsoluteUri, out var site, out long gid, out string token) ||
+            gid == current.Gid) return null;
+        string title = Clean(anchor.InnerText);
+        return new() { Site = site, Gid = gid, Token = token, Title = title.Length == 0 ? $"#{gid}" : title };
     }
 
     private static string ParseDetailCover(HtmlNode cover, EhSite site, long gid, string token)
@@ -500,10 +543,14 @@ public static partial class EhParser
             HtmlNode? body = block.FirstDescendantByClass("c6");
             if (body is null) continue;
 
+            var parts = ParseCommentBody(body, details);
+            var edited = block.FirstDescendantByClass("c8");
             var comment = new EhComment
             {
-                Text = Clean(body.InnerText),
-                IsEdited = block.FirstDescendantByClass("c8") is not null,
+                Parts = parts,
+                Text = string.Concat(parts.Select(part => part.Text)),
+                IsEdited = edited != null,
+                EditedAt = edited?.FirstDescendant("strong")?.InnerText ?? "",
             };
 
             string id = body.Id;
@@ -540,11 +587,20 @@ public static partial class EhParser
             HtmlNode? actions = block.FirstDescendantByClass("c4");
             if (actions is not null)
             {
-                foreach (HtmlNode action in actions.Descendants())
+                foreach (HtmlNode action in actions.Descendants("a"))
                 {
                     string text = Clean(action.InnerText);
-                    if (text.Equals("Vote+", StringComparison.OrdinalIgnoreCase)) comment.CanVoteUp = true;
-                    else if (text.Equals("Vote-", StringComparison.OrdinalIgnoreCase)) comment.CanVoteDown = true;
+                    bool selected = !string.IsNullOrWhiteSpace(action.GetAttribute("style"));
+                    if (text.Equals("Vote+", StringComparison.OrdinalIgnoreCase))
+                    {
+                        comment.CanVoteUp = true;
+                        if (selected) comment.Vote = 1;
+                    }
+                    else if (text.Equals("Vote-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        comment.CanVoteDown = true;
+                        if (selected) comment.Vote = -1;
+                    }
                     else if (text.Equals("Edit", StringComparison.OrdinalIgnoreCase)) comment.CanEdit = true;
                 }
             }
@@ -558,8 +614,9 @@ public static partial class EhParser
             details.HasMoreComments = header.InnerText.Contains("click to show all", StringComparison.OrdinalIgnoreCase);
         }
 
-        details.CanPostComment = container.InnerText.Contains("Post New Comment", StringComparison.OrdinalIgnoreCase) ||
-                                 document.InnerText.Contains("commenttext_new", StringComparison.OrdinalIgnoreCase);
+        details.CanPostComment = container.FirstDescendantById("postnewcomment") is not null ||
+            header?.InnerText.Contains("Post New Comment", StringComparison.OrdinalIgnoreCase) == true ||
+            document.Descendants("textarea").Any(n => n.GetAttribute("name") == "commenttext_new");
     }
 
     // --------------------------------------------------------------- torrents
@@ -643,38 +700,82 @@ public static partial class EhParser
             return page;
         }
 
-        HtmlNode? form = document.FirstDescendantById("hathdl_form");
-        if (form is null)
+        var funds = document.Descendants("p").FirstOrDefault(n => n.InnerText.Contains(" GP", StringComparison.OrdinalIgnoreCase)
+            && n.InnerText.Contains(" Credits", StringComparison.OrdinalIgnoreCase));
+        if (funds != null) page.Funds = Clean(funds.InnerText.Replace("[?]", ""));
+
+        // 直下的 org 与 H@H 的 org 同名，但提交字段、费用及接收端不同。
+        foreach (HtmlNode direct in document.Descendants("form"))
         {
-            // The site answers a repeated request with the generated archive
-            // page instead of the form.
+            string? key = direct.Descendants("input").FirstOrDefault(n => n.GetAttribute("name") == "dltype")?.GetAttribute("value");
+            if (key is not ("org" or "res")) continue;
+            var button = direct.Descendants("input").FirstOrDefault(n => n.GetAttribute("name") == "dlcheck");
+            if (button is null || button.Attributes.ContainsKey("disabled")) continue;
+            string check = button.GetAttribute("value");
+            if (string.IsNullOrWhiteSpace(check)) continue;
+            var column = direct.Parent;
+            page.Options.Add(new()
+            {
+                Key = key, Label = check, DownloadCheck = check, Or = ArchiveToken(direct),
+                Cost = column?.FirstDescendant("div")?.FirstDescendant("strong")?.InnerText ?? "",
+                Size = column?.FirstDescendant("p")?.FirstDescendant("strong")?.InnerText ?? "",
+            });
+        }
+
+        if (document.FirstDescendantById("hathdl_form") is { } form)
+        {
+            page.Or = ArchiveToken(form);
+            // 站点也会先关闭空表单，再用它后面的表格触发 do_hathdl。
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (HtmlNode anchor in document.Descendants("a"))
+            {
+                Match key = ArchiveKeyRegex().Match(anchor.GetAttribute("onclick"));
+                string label = Clean(anchor.InnerText);
+                if (!key.Success || label.Length == 0 || !seen.Add(key.Groups[1].Value)) continue;
+                var cell = anchor.AncestorOrSelf(n => n.Name == "td");
+                var lines = cell?.Descendants("p").Take(3).ToArray();
+                page.Options.Add(new()
+                {
+                    Key = key.Groups[1].Value, Label = label, Or = page.Or,
+                    Size = lines is { Length: >= 2 } ? lines[1].InnerText : "",
+                    Cost = lines is { Length: >= 3 } ? lines[2].InnerText : "",
+                });
+            }
+        }
+
+        if (page.Options.Count == 0)
+        {
             page.DownloadUrl = FindArchiveLink(document, site);
             page.Generated = page.DownloadUrl.Length > 0;
-            page.Message = page.Generated
-                ? string.Empty
-                : DetectMessage(html) ?? Clean(document.FirstDescendantById("db")?.InnerText ?? string.Empty);
-            return page;
+            if (!page.Generated) page.Message = DetectMessage(html) ?? document.FirstDescendantById("db")?.InnerText ?? "没有可用的归档格式";
         }
-
-        Match or = ArchiveOrRegex().Match(form.GetAttribute("action"));
-        if (or.Success) page.Or = or.Groups[1].Value;
-
-        foreach (HtmlNode anchor in form.Descendants("a"))
-        {
-            Match key = ArchiveKeyRegex().Match(anchor.GetAttribute("onclick"));
-            if (!key.Success) continue;
-
-            string label = Clean(anchor.InnerText);
-            if (label.Length == 0) continue;
-            page.Options.Add(new EhArchiveOption { Key = key.Groups[1].Value, Label = label });
-        }
-
-        if (page.Options.Count == 0) page.Message = DetectMessage(html) ?? "没有可用的归档格式";
         return page;
     }
 
+    private static string ArchiveToken(HtmlNode form) =>
+        Uri.UnescapeDataString(ArchiveOrRegex().Match(form.GetAttribute("action")).Groups[1].Value);
+
+    [GeneratedRegex("""\bdocument\.location\s*=\s*["']([^"']+)["']""", RegexOptions.CultureInvariant)]
+    private static partial Regex ArchiveContinueRegex();
+
+    // 普通归档有时先返回一段定向到下载节点的脚本。只读取目标，绝不执行站点脚本。
+    internal static Uri? ArchiveContinuation(string html, Uri origin)
+    {
+        foreach (var script in HtmlLite.Parse(html).Descendants("script"))
+        {
+            Match match = ArchiveContinueRegex().Match(script.Children.FirstOrDefault()?.Text ?? "");
+            if (match.Success && WebLink(origin, match.Groups[1].Value) is { } url && IsArchiveHost(url)) return url;
+        }
+        return null;
+    }
+
+    internal static bool IsArchiveHost(Uri uri) =>
+        uri.Scheme == "https" && uri.UserInfo.Length == 0 && (uri.Host is "e-hentai.org" or "exhentai.org" ||
+        uri.Host.EndsWith(".e-hentai.org", StringComparison.Ordinal) || uri.Host.EndsWith(".exhentai.org", StringComparison.Ordinal) ||
+        uri.Host.EndsWith(".hath.network", StringComparison.Ordinal) || uri.Host.EndsWith(".hentaiathome.net", StringComparison.Ordinal));
+
     /// <summary>Classifies the archiver POST response.</summary>
-    public static EhArchiveResult ParseArchiveResult(string html, EhSite site)
+    public static EhArchiveResult ParseArchiveResult(string html, EhSite site, bool direct = false, Uri? responseUri = null)
     {
         if (html.Contains("requires you to log on", StringComparison.OrdinalIgnoreCase))
         {
@@ -691,7 +792,7 @@ public static partial class EhParser
         }
 
         HtmlNode document = HtmlLite.Parse(html);
-        string link = FindArchiveLink(document, site);
+        string link = FindArchiveLink(document, site, responseUri);
         if (link.Length > 0)
         {
             return new EhArchiveResult { Success = true, DownloadUrl = link, Message = "归档已生成" };
@@ -703,19 +804,24 @@ public static partial class EhParser
             return new EhArchiveResult { Message = message };
         }
 
-        return new EhArchiveResult { Success = true, Queued = true, Message = "归档请求已提交，站点生成后可再次点击获取链接" };
+        if (!direct && (html.Contains("being generated", StringComparison.OrdinalIgnoreCase) ||
+                        html.Contains("queued", StringComparison.OrdinalIgnoreCase) ||
+                        html.Contains("download has been started", StringComparison.OrdinalIgnoreCase)))
+            return new EhArchiveResult { Success = true, Queued = true, Message = "已提交 H@H 请求，请在分配的客户端查看" };
+        return new EhArchiveResult { Message = "未能确认归档结果，请先在站点核实，避免重复付费" };
     }
 
-    private static string FindArchiveLink(HtmlNode document, EhSite site)
+    private static string FindArchiveLink(HtmlNode document, EhSite site, Uri? responseUri = null)
     {
+        var origin = responseUri ?? new Uri(EhUrls.Base(site) + "/archiver.php");
         foreach (HtmlNode anchor in document.Descendants("a"))
         {
             string href = anchor.GetAttribute("href");
-            if (href.Length == 0) continue;
-            if (!href.Contains(".zip", StringComparison.OrdinalIgnoreCase)) continue;
-            return EhUrls.Absolute(site, href);
+            if (WebLink(origin, href) is not { } link || href.StartsWith('#') || !IsArchiveHost(link)) continue;
+            if (link.AbsolutePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                anchor.InnerText.Contains("Click Here To Start Downloading", StringComparison.OrdinalIgnoreCase))
+                return link.AbsoluteUri;
         }
-
         return string.Empty;
     }
 
@@ -726,81 +832,112 @@ public static partial class EhParser
         EhSite site,
         int pageIndex,
         out EhPageList list,
-        out string? error)
+        out string? error,
+        long? expectedGid = null)
     {
-        error = null;
-        list = new EhPageList();
-        HtmlNode document = HtmlLite.Parse(html);
+        list = ReadPreviews(HtmlLite.Parse(html), site, pageIndex, expectedGid, 0);
+        error = list.Pages.Count == 0 ? DetectMessage(html) ?? "页面列表为空" : null;
+        return list.Pages.Count != 0;
+    }
+
+    [GeneratedRegex(@"^\s*(-?\d+)(?:px)?\s+(-?\d+)(?:px)?(?:\s|;|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SpriteOffsetsRegex();
+
+    private static EhPageList ReadPreviews(HtmlNode document, EhSite site, int pageIndex, long? expectedGid, int expectedPages)
+    {
+        var list = new EhPageList { PageIndex = pageIndex };
         HtmlNode? gdt = document.FirstDescendantById("gdt") ?? document.FirstDescendantByClass("gdt");
-
-        if (gdt is null)
-        {
-            error = DetectMessage(html) ?? "无法解析页面列表";
-            return false;
-        }
-
+        if (gdt == null) return list;
+        var origin = new Uri(EhUrls.Home(site));
+        var seen = new HashSet<int>();
         foreach (HtmlNode anchor in gdt.Descendants("a"))
         {
-            string href = anchor.GetAttribute("href");
-            if (!EhUrls.TryParseImageHref(href, out string hash, out long gid, out int pageNumber)) continue;
+            Uri? viewer = WebLink(origin, anchor.GetAttribute("href"));
+            if (viewer == null || viewer.Host != origin.Host || !viewer.IsDefaultPort ||
+                !viewer.AbsolutePath.StartsWith("/s/", StringComparison.OrdinalIgnoreCase) ||
+                !EhUrls.TryParseImageHref(viewer.AbsolutePath, out string hash, out long gid, out int number) ||
+                (expectedGid.HasValue && gid != expectedGid.Value) || !seen.Add(number)) continue;
 
-            // Each preview is a CSS sprite slice: div[title][style] carries the
-            // per-page box size, which preserves the aspect ratio.
-            HtmlNode? box = anchor.FirstDescendant("div");
-            int width = 0;
-            int height = 0;
-            string style = box?.GetAttribute("style") ?? string.Empty;
-            Match match = ThumbBoxRegex().Match(style);
-            if (match.Success)
+            // 新布局用 a 内的 div，旧版合图把 a 放在带背景的 div 中。
+            HtmlNode? box = anchor.FirstDescendant("div") ?? anchor.Parent;
+            string style = box?.GetAttribute("style") ?? "";
+            Match size = ThumbBoxRegex().Match(style);
+            int.TryParse(size.Groups[1].Value, out int width);
+            int.TryParse(size.Groups[2].Value, out int height);
+            int x = 0, y = 0;
+            Uri? thumbnail = null;
+            Match background = CoverBackgroundRegex().Match(style);
+            if (background.Success)
             {
-                int.TryParse(match.Groups[1].Value, out width);
-                int.TryParse(match.Groups[2].Value, out height);
+                Match offset = SpriteOffsetsRegex().Match(style[(background.Index + background.Length)..]);
+                if (offset.Success && int.TryParse(offset.Groups[1].Value, out int left) &&
+                    int.TryParse(offset.Groups[2].Value, out int top) && left is <= 0 and > int.MinValue &&
+                    top is <= 0 and > int.MinValue && width > 0 && height > 0)
+                {
+                    x = -left;
+                    y = -top;
+                    thumbnail = WebLink(origin, background.Groups["url"].Value);
+                }
+            }
+            else if (anchor.FirstDescendant("img") is { } image)
+            {
+                thumbnail = WebLink(origin, image.GetAttribute("data-src")) ?? WebLink(origin, image.GetAttribute("src"));
+                if (width == 0) int.TryParse(image.GetAttribute("width"), out width);
+                if (height == 0) int.TryParse(image.GetAttribute("height"), out height);
             }
 
             list.Pages.Add(new EhPageRef
             {
-                Hash = hash,
-                Gid = gid,
-                Page = pageNumber,
-                PageUrl = EhUrls.Absolute(site, href),
-                Width = width,
-                Height = height,
+                Hash = hash, Gid = gid, Page = number, PageUrl = viewer.AbsoluteUri,
+                ThumbUrl = thumbnail?.AbsoluteUri ?? "", IsSprite = background.Success,
+                ThumbX = x, ThumbY = y, Width = width, Height = height,
             });
         }
 
+        if (list.Pages.Count == 0) return list;
         list.Pages.Sort((a, b) => a.Page.CompareTo(b.Page));
-        (bool hasMore, int lastPageIndex) = NextPreviewPage(document, pageIndex, list.Pages.Count);
-        list.HasMore = hasMore;
-        list.LastPageIndex = lastPageIndex;
-        if (list.Pages.Count == 0)
+        // 评论也可能含 ?p= 链接。只从站点的分页栏读取目标，避免把链接当成预览页数。
+        int last = -1;
+        var pagination = document.FirstDescendantByClass("ptt") ?? document.FirstDescendantByClass("ptb");
+        if (pagination != null)
         {
-            error = DetectMessage(html) ?? "页面列表为空";
-            return false;
+            foreach (HtmlNode link in pagination.Descendants("a"))
+            {
+                Match match = PageParamRegex().Match(link.GetAttribute("href"));
+                if (match.Success && int.TryParse(match.Groups[1].Value, out int index) && index < int.MaxValue)
+                    last = Math.Max(index, last);
+            }
         }
 
-        return true;
-    }
-
-    private static (bool HasMore, int LastPageIndex) NextPreviewPage(HtmlNode document, int pageIndex, int itemsOnPage)
-    {
-        int maxPage = -1;
-        foreach (HtmlNode anchor in document.Descendants("a"))
+        int maxPage = list.Pages[^1].Page;
+        int lastShown = maxPage;
+        if (document.FirstDescendantByClass("gpc") is { } counter)
         {
-            Match match = PageParamRegex().Match(anchor.GetAttribute("href"));
-            if (!match.Success) continue;
-            if (int.TryParse(match.Groups[1].Value, out int page) && page > maxPage) maxPage = page;
+            Match total = TotalImagesRegex().Match(counter.InnerText);
+            if (total.Success && int.TryParse(total.Groups[3].Value.Replace(",", ""), out int images) && images >= maxPage)
+            {
+                if (expectedPages <= 0) expectedPages = images;
+                if (int.TryParse(total.Groups[1].Value.Replace(",", ""), out int start) &&
+                    int.TryParse(total.Groups[2].Value.Replace(",", ""), out int end) &&
+                    start > 0 && start <= list.Pages[0].Page && end >= maxPage && end <= expectedPages)
+                {
+                    lastShown = end;
+                    if (pageIndex == 0 && start == 1) list.GroupSize = end;
+                }
+            }
         }
 
-        if (maxPage >= 0) return (maxPage > pageIndex, maxPage);
-
-        Match total = TotalImagesRegex().Match(document.InnerText);
-        if (total.Success &&
-            int.TryParse(total.Groups[1].Value.Replace(",", string.Empty), out int images))
+        list.TotalPages = expectedPages;
+        if (expectedPages > 0)
         {
-            return ((pageIndex + 1) * Math.Max(itemsOnPage, 1) < images, -1);
+            list.HasMore = lastShown < expectedPages;
+            if (!list.HasMore) last = pageIndex;
+            else if (list.GroupSize > 0) last = (expectedPages - 1) / list.GroupSize;
+            else if (pageIndex == 0 && last <= 0) last = (expectedPages - 1) / maxPage;
         }
-
-        return (itemsOnPage >= 15, -1);
+        else list.HasMore = last >= 0 ? last > pageIndex : list.Pages.Count >= 15;
+        list.LastPageIndex = last;
+        return list;
     }
 
     // ------------------------------------------------------------ image page

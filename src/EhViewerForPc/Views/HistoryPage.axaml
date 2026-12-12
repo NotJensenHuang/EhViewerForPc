@@ -7,13 +7,23 @@
              x:Class="EhViewerForPc.Views.HistoryPage"
              x:DataType="vm:HistoryViewModel">
   <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
-    <WrapPanel Grid.Row="0" Classes="actions" Orientation="Horizontal" Margin="24,16,24,10">
+    <WrapPanel Grid.Row="0" Classes="actions" Orientation="Horizontal" Margin="24,16,24,10" IsVisible="{Binding !ConfirmingClear}">
+      <ComboBox ItemsSource="{Binding LimitOptions}" SelectedIndex="{Binding LimitIndex}" Width="146"
+                AutomationProperties.Name="阅读历史显示数量" />
       <Button Content="刷新" Command="{Binding RefreshCommand}" />
+      <Button Content="清空历史" Command="{Binding RequestClearCommand}" IsEnabled="{Binding HasItems}" />
       <Button Content="打开本地库" Command="{Binding OpenLibraryCommand}" />
       <Button Content="站点历史" Classes="ghost" Command="{Binding OpenSiteHistoryCommand}"
               ToolTip.Tip="在浏览器中打开 E-Hentai 的账号浏览记录" />
     </WrapPanel>
 
+    <StackPanel Margin="24,16,24,10" Spacing="8" IsVisible="{Binding ConfirmingClear}">
+      <SelectableTextBlock Text="清空全部本机历史（含未显示的记录）？文件、阅读进度、收藏和站点历史都会保留。" TextWrapping="Wrap" />
+      <WrapPanel Classes="actions">
+        <Button Content="确认清空" Command="{Binding ConfirmClearCommand}" />
+        <Button Content="取消" Command="{Binding CancelClearCommand}" />
+      </WrapPanel>
+    </StackPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="24,0,24,20" Spacing="10">
 
@@ -33,6 +43,8 @@
                 <Border.ContextMenu>
                   <ContextMenu>
                     <MenuItem Header="继续阅读" Command="{Binding OpenCommand}" />
+                    <MenuItem Header="{Binding FavoriteAction}" Command="{Binding ToggleFavoriteCommand}" />
+                    <MenuItem Header="下载" Command="{Binding DownloadCommand}" IsVisible="{Binding CanDownload}" />
                     <MenuItem Header="移出历史" Command="{Binding RemoveCommand}" />
                   </ContextMenu>
                 </Border.ContextMenu>

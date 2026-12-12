@@ -272,6 +272,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         LoadNetworkFields();
         LoadDownloadFields();
         LoadOnlineFields();
+        _services.GalleryPreferencesChanged += OnGalleryPreferencesChanged;
         _networkSnapshot = NetworkSnapshot();
         RefreshAccount();
         CaptureBaseline();
@@ -1439,6 +1440,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        // Settings live in memory; nothing to release.
+        _services.GalleryPreferencesChanged -= OnGalleryPreferencesChanged;
     }
 }

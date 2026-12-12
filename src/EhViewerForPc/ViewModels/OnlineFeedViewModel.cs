@@ -83,10 +83,17 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
                 }
 
                 Tabs.Add(new FeedOption("all", "全部"));
+                Tabs.Add(new FeedOption("local", "本地收藏"));
                 break;
         }
 
         _selectedTab = Tabs.Count > 0 ? Tabs[0] : null;
+        if (IsFavorites)
+        {
+            int preferred = _services.Settings.Online.DefaultFavoriteSlot;
+            _favoriteSlot = preferred == -2 ? -1 : Math.Max(0, preferred);
+            _selectedTab = preferred == -2 ? Tabs[^1] : Tabs[_favoriteSlot];
+        }
         if (_selectedTab is not null) _selectedTab.IsActive = true;
 
         foreach (EhCategory category in EhCategories.AllCategories)
@@ -135,7 +142,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     public bool ShowFavoriteSearch => IsFavorites;
 
-    public bool ShowTabs => HasTabs && !_searchMode;
+    public bool ShowTabs => IsFront && HasTabs && !_searchMode;
 
     public bool ShowSearchResultHeader => _searchMode;
 
@@ -149,9 +156,9 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     public int ListRevision => _listRevision;
     public bool LoadMoreFailed => _loadMoreFailed;
     public bool AutoLoadPaused => _emptyBatches >= 3;
-    public bool CanAutoLoadMore => HasMore && !IsBusy && !LoadMoreFailed && !AutoLoadPaused && !ShowRankingOverview;
+    public bool CanAutoLoadMore => !Selecting && HasMore && !IsBusy && !LoadMoreFailed && !AutoLoadPaused && !ShowRankingOverview;
     public string LoadMoreButtonLabel => LoadMoreFailed ? "重试加载" : "继续加载";
-    public bool ShowLoadMoreButton => HasMore && !IsBusy && (LoadMoreFailed || AutoLoadPaused);
+    public bool ShowLoadMoreButton => !Selecting && HasMore && !IsBusy && (LoadMoreFailed || AutoLoadPaused);
     public string LoadMoreText
     {
         get
@@ -239,7 +246,8 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string SearchResultText => _imageResults ? "图片搜索结果 · " + ImageName : _searchRequest.EffectiveQuery.Length > 0
+    private string _imageResultName = "";
+    public string SearchResultText => _imageResults ? "图片搜索结果 · " + _imageResultName : _searchRequest.EffectiveQuery.Length > 0
         ? "搜索结果 · " + _searchRequest.EffectiveQuery
         : "搜索结果";
 
@@ -267,6 +275,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     private void SelectTab(FeedOption value, bool load)
     {
+        if (BatchBusy) return;
         if (ReferenceEquals(value, _selectedTab)) return;
         if (_selectedTab is not null) _selectedTab.IsActive = false;
         _selectedTab = value;
@@ -283,6 +292,8 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
         SetSearchMode(false);
 
         OnPropertyChanged(nameof(SelectedTab));
+        OnPropertyChanged(nameof(IsLocalFavorites));
+        OnPropertyChanged(nameof(IsCloudFavorites));
         OnPropertyChanged(nameof(ShowToplistSelector));
         OnPropertyChanged(nameof(IsSubscription));
         OnPropertyChanged(nameof(IsRankings));
@@ -365,6 +376,21 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Runs a search from outside the page (tag chips, GID search).</summary>
+    private EhSite? _linkedSite;
+
+    public void ResetLinkedSite() => _linkedSite = null;
+
+    public void RunLinkedSearch(EhSite site, EhSearchRequest request)
+    {
+        ApplyRequest(request);
+        _linkedSite = site;
+        _searchRequest = request;
+        _imageResults = false;
+        SetSearchMode(true);
+        OnPropertyChanged(nameof(SearchResultText));
+        _ = LoadAsync(reset: true);
+    }
+
     public void RunSearch(string query)
     {
         SelectedSearchMode = SearchModes[0];
@@ -382,10 +408,13 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
             _host.OpenGallery(new EhGallerySummary { Site = site, Gid = gid, Token = token, Title = $"#{gid}" });
             return;
         }
+        if (Uri.TryCreate(Query.Trim(), UriKind.Absolute, out var link) && link.IsWellFormedOriginalString() &&
+            OnlineLinkNavigation.TryOpen(_host, link)) return;
 
         EhSearchRequest request;
         try { request = BuildRequest(); }
         catch (ArgumentException error) { StatusText = error.Message; return; }
+        _linkedSite = null;
         _searchRequest = request;
         _imageResults = false;
         AddSearchHistory(request.EffectiveQuery);
@@ -486,6 +515,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     private void ResetList()
     {
+        ClearSelection();
         _loadedUrls.Clear();
         _loadedGids.Clear();
         Items.Clear();
@@ -536,14 +566,31 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     private async Task LoadCoreAsync(bool reset)
     {
-        if (_disposed || (!reset && (_busy || !HasMore))) return;
+        if (_disposed || BatchBusy || (!reset && (Selecting || _busy || !HasMore))) return;
+        // 新选的图片可能与当前结果不同。刷新和返回列表都不能替用户确认上传。
+        if (reset && _imageResults)
+        {
+            StatusText = "如需重新搜图，请在图片搜索中点击“上传并搜索”。";
+            return;
+        }
         if (reset) ResetList();
+        if (IsLocalFavorites)
+        {
+            await LoadLocalFavoritesAsync();
+            return;
+        }
         if (ShowRankingOverview) { await LoadRankingOverviewAsync(); return; }
-        if (reset && _imageResults) { await SearchImageAsync(); return; }
         int target = reset ? 0 : _urlIndex + 1;
         string url = reset ? BuildUrl(0) : _nextUrl;
         if (url.Length == 0) return;
         await FetchListAsync(url, target, reset);
+    }
+
+    private async Task PrepareFiltersAsync(EhGalleryListPage page, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        int missing = await _services.Online.FillFilterMetadataAsync(page, _services.Settings.Online.Filters, token);
+        if (missing > 0) page.StatusMessage = $"有 {missing} 项缺少过滤所需信息，缺失字段按未命中处理";
     }
 
     private async Task FetchListAsync(string url, int target, bool reset)
@@ -555,9 +602,19 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
         StatusText = reset ? _searchMode ? "搜索中…" : "载入中…" : "正在加载更多…";
         try
         {
+            string member = _services.Online.Session.UserName;
+            EhSite site = _host.Site;
             var page = await _services.Online.GetListAsync(url, target, token).ConfigureAwait(true);
+            await PrepareFiltersAsync(page, token);
             token.ThrowIfCancellationRequested();
             if (generation != _requestGeneration || _disposed) return;
+            if (IsCloudFavorites && (site != _host.Site || member != _services.Online.Session.UserName ||
+                (!reset && (site != _favoriteSite || member != _favoriteAccount))))
+            {
+                StatusText = "账号或站点已变化，请刷新收藏";
+                HasMore = false;
+                return;
+            }
             _urlIndex = target;
             ApplyPage(page, url, reset: false);
         }
@@ -589,12 +646,19 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     {
         int filtered = 0;
         if (reset) ResetList();
+        if (IsCloudFavorites && _loadedUrls.Count == 0)
+        {
+            _favoriteAccount = _services.Online.Session.UserName;
+            _favoriteSite = _host.Site;
+        }
+        UpdateFavoriteGroups(page);
         _loadedUrls.Add(url);
         int before = Items.Count;
         foreach (EhGallerySummary summary in page.Items)
         {
             if (!_loadedGids.Add(summary.Gid)) continue;
-            if (!EhFilter.IsVisible(summary, _services.Settings.Online.Filters))
+            if (IsFavorites && !IsLocalFavorites) summary.IsCloudFavorite = true;
+            if (!IsLocalFavorites && !EhFilter.IsVisible(summary, _services.Settings.Online.Filters))
             {
                 filtered++;
                 continue;
@@ -620,6 +684,9 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private async Task RefreshAsync() => await LoadAsync(reset: true);
+
+    [RelayCommand]
+    private void OpenMyTags() => _host.OpenMyTags(_host.Site);
 
     [RelayCommand]
     private async Task SearchFavoritesAsync() => await LoadAsync(reset: true);
@@ -658,7 +725,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     private void OpenInBrowser(OnlineGalleryItemViewModel? item)
     {
         if (item is null) return;
-        OpenUrl(EhUrls.Detail(_services.Online.Site, item.Gid, item.Summary.Token));
+        OpenUrl(EhUrls.Detail(item.Summary.Site ?? _services.Online.Site, item.Gid, item.Summary.Token));
     }
 
     public void RefreshProgress()
@@ -679,7 +746,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     /// membership/category, so the list and the detail agree.</summary>
     public void RefreshAfterFavoriteChange()
     {
-        if (!IsFavorites || IsBusy) return;
+        if (!IsFavorites || IsBusy || Selecting || IsLocalFavorites) return;
         _ = LoadAsync(reset: true);
     }
 
@@ -687,7 +754,11 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     {
         if (_searchMode == value) return;
         _searchMode = value;
-        if (!value) _imageResults = false;
+        if (!value)
+        {
+            _imageResults = false;
+            _linkedSite = null;
+        }
         OnPropertyChanged(nameof(IsSearchMode));
         OnPropertyChanged(nameof(ShowRankingOverview));
         OnPropertyChanged(nameof(ShowTabs));
@@ -713,8 +784,8 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     {
         var item = new OnlineGalleryItemViewModel(
             summary,
-            _services.OnlineImages.CreateThumbnailRequest(summary.ThumbUrl, "work:" + summary.Gid),
-            _host);
+            _services.OnlineImages.CreateThumbnailRequest(summary.ThumbUrl, "work:" + summary.Gid, summary.Site),
+            _host, this);
         item.ApplyProgress(_services.Progress.Get(summary.Gid.ToString()));
         return item;
     }
@@ -722,15 +793,6 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
     private static string StatusTextFor(int total, int filtered) =>
         filtered > 0 ? $"已加载 {total} 项 · 已过滤 {filtered} 项" : $"已加载 {total} 项";
 
-    /// <summary>Re-reads custom favourite slot names after settings were saved.</summary>
-    public void RefreshFavoriteNames()
-    {
-        if (!IsFavorites) return;
-        foreach (FeedOption tab in Tabs)
-        {
-            if (int.TryParse(tab.Key, out int slot)) tab.Label = _services.Settings.Account.FavoriteSlotName(slot);
-        }
-    }
 
     /// <summary>Builds and validates all visible search settings.</summary>
     internal EhSearchRequest BuildRequest()
@@ -799,7 +861,7 @@ public sealed partial class OnlineFeedViewModel : ObservableObject, IDisposable
         EhSite site = _services.Online.Site;
         if (_searchMode)
         {
-            return EhUrls.Search(site, _searchRequest, page);
+            return EhUrls.Search(_linkedSite ?? site, _searchRequest, page);
         }
 
         return _mode switch

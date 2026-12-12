@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:EhViewerForPc.ViewModels" xmlns:controls="using:EhViewerForPc.Controls"
+             x:Class="EhViewerForPc.Views.UserTagsPage" x:DataType="vm:UserTagsViewModel">
+  <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="24,12,24,16" RowSpacing="10">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <SelectableTextBlock Text="{Binding SiteName}" Classes="h2" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Content="站点页面" Command="{Binding OpenWebsiteCommand}" />
+      <Button Grid.Column="2" Content="刷新" Command="{Binding RefreshCommand}" IsEnabled="{Binding !Busy}" />
+    </Grid>
+    <StackPanel Grid.Row="1" Spacing="8">
+      <SelectableTextBlock Text="关注标签会影响订阅列表，隐藏标签会更改站点账号的过滤。点击标签可搜索。" Classes="caption" TextWrapping="Wrap" />
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding !Confirming}">
+        <TextBox Text="{Binding Input}" PlaceholderText="输入标签，例如 artist:alice" AutomationProperties.Name="站点标签" />
+        <Button Grid.Column="1" Content="关注" Command="{Binding WatchCommand}" />
+        <Button Grid.Column="2" Content="隐藏" Command="{Binding HideCommand}" />
+      </Grid>
+      <Border Classes="tile" IsVisible="{Binding Confirming}" Padding="12">
+        <StackPanel Spacing="8">
+          <SelectableTextBlock Text="{Binding Confirmation}" TextWrapping="Wrap" />
+          <WrapPanel Classes="actions">
+            <Button Content="确认修改" Classes="accent" Command="{Binding ConfirmCommand}" />
+            <Button Content="取消" Command="{Binding CancelCommand}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+    <SelectableTextBlock Grid.Row="2" Text="{Binding Status}" TextWrapping="Wrap" Classes="caption" />
+    <ListBox Grid.Row="3" ItemsSource="{Binding Rows}" IsEnabled="{Binding CanEdit}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:UserTagRow">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+            <Button Classes="ghost" Command="{Binding SearchCommand}" HorizontalContentAlignment="Left">
+              <TextBlock Text="{Binding Term}" TextWrapping="Wrap" TextDecorations="Underline" />
+            </Button>
+            <TextBlock Grid.Column="1" Text="{Binding State}" Classes="caption" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="ghost" Content="删除" IsVisible="{Binding CanRemove}" Command="{Binding RemoveCommand}" />
+          </Grid>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </Grid>
+</UserControl>

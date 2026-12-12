@@ -37,20 +37,23 @@ public static class EhFilter
         return rule.Target switch
         {
             FilterTarget.Title => item.Title.Contains(needle, StringComparison.OrdinalIgnoreCase),
-            FilterTarget.Uploader => item.Uploader.Contains(needle, StringComparison.OrdinalIgnoreCase),
+            FilterTarget.Uploader => item.Uploader.Equals(needle, StringComparison.OrdinalIgnoreCase),
             _ => MatchesTag(item, needle),
         };
     }
 
     private static bool MatchesTag(EhGallerySummary item, string needle)
     {
+        int separator = needle.IndexOf(':');
         foreach (string tag in item.Tags)
         {
-            if (tag.Contains(needle, StringComparison.OrdinalIgnoreCase)) return true;
+            if (tag.Equals(needle, StringComparison.OrdinalIgnoreCase)) return true;
+            int colon = tag.IndexOf(':');
+            if (colon < 0) continue;
+            if (separator < 0 && tag.AsSpan(colon + 1).Trim().Equals(needle, StringComparison.OrdinalIgnoreCase)) return true;
+            if (separator > 0 && separator == needle.Length - 1 &&
+                tag.AsSpan(0, colon).Equals(needle.AsSpan(0, separator), StringComparison.OrdinalIgnoreCase)) return true;
         }
-
-        // Compact layouts occasionally omit the tag chips; falling back to the
-        // title keeps "tag" filters useful instead of silently hiding nothing.
-        return item.Tags.Count == 0 && item.Title.Contains(needle, StringComparison.OrdinalIgnoreCase);
+        return false;
     }
 }

@@ -31,6 +31,19 @@ public partial class OnlineGalleryPage : DocumentPage
         };
     }
 
+    private async void OnCopyComment(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: CommentItemViewModel item } ||
+            DataContext is not OnlineGalleryViewModel owner) return;
+        try
+        {
+            if (Clipboard is not { } clipboard) throw new InvalidOperationException();
+            await clipboard.SetTextAsync(item.CopyText());
+            owner.NotifyCommentCopyResult(true);
+        }
+        catch (Exception) { owner.NotifyCommentCopyResult(false); }
+    }
+
     private async void OnCopyLink(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not OnlineGalleryViewModel viewModel) return;
@@ -85,7 +98,8 @@ public partial class OnlineGalleryPage : DocumentPage
                 list.Items.Add(new ListBoxItem { Content = option.Label, Tag = option.Key });
             }
 
-            int initial = draft.Slot is >= 0 and <= 9 ? draft.Slot : 0;
+            int initial = draft.Slot is >= 0 and <= 9 ? draft.Slot :
+                draft.IsFavorite ? 0 : Math.Max(0, viewModel.DefaultFavoriteSlot);
             list.SelectedIndex = initial;
 
             var panel = new StackPanel { Spacing = 6 };

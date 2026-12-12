@@ -46,6 +46,7 @@ public sealed class OnlinePageIndex : IDisposable
         {
             lock (_gate)
             {
+                if (_expectedPages > 0) return Math.Max(_expectedPages, _totalPages);
                 return _complete
                     ? Math.Max(_totalPages, _pages.Count)
                     : Math.Max(Math.Max(_expectedPages, _totalPages),
@@ -92,14 +93,8 @@ public sealed class OnlinePageIndex : IDisposable
             if (_pages.TryGetValue(pageNumber, out EhPageRef? found)) return found;
         }
 
-        // Group 0 already covers this page: either it does not exist or the
-        // request failed. Do not fire a second identical request.
-        if (group == 0) return null;
-
-        // The initial guess may have used the wrong pagination (the site's
-        // preview size is a per-account setting). Page group 0 is authoritative,
-        // and it teaches the real page size for the retry.
-        await EnsureGroupAsync(0, cancellationToken).ConfigureAwait(false);
+        // 首次请求可能直接指向第几十页。拿到首页后再按实际分组大小定位一次。
+        if (group != 0) await EnsureGroupAsync(0, cancellationToken).ConfigureAwait(false);
         int corrected = ResolveGroup(pageNumber);
         if (corrected == group) return null;
 
@@ -133,7 +128,8 @@ public sealed class OnlinePageIndex : IDisposable
                 // The transfer itself is not tied to a caller's token: several
                 // observers may share it and only stop waiting individually.
                 task = FetchGroupAsync(groupIndex);
-                _groups[groupIndex] = task;
+                if (!task.IsCompleted || task.IsCompletedSuccessfully && task.Result)
+                    _groups[groupIndex] = task;
             }
         }
 
@@ -152,31 +148,10 @@ public sealed class OnlinePageIndex : IDisposable
                 return false;
             }
 
-            int maxPage = list.Pages.Max(p => p.Page);
-            int minPage = list.Pages.Min(p => p.Page);
             lock (_gate)
             {
-                foreach (EhPageRef page in list.Pages) _pages[page.Page] = page;
-
-                if (groupIndex == 0)
-                {
-                    // Pages 1..maxPage came from the first pagination; that is the
-                    // site's effective page size, whatever it is (20/40/50/…).
-                    _pageSize = list.HasMore ? Math.Max(1, maxPage) : Math.Max(maxPage, _expectedPages);
-                }
-                else if (_pageSize <= 0)
-                {
-                    _pageSize = Math.Max(1, maxPage - minPage + 1);
-                }
-
-                _totalPages = Math.Max(_totalPages, maxPage);
-                _lastGroupSeen = Math.Max(_lastGroupSeen, groupIndex);
-                if (list.LastPageIndex > _lastGroupSeen) _lastGroupSeen = list.LastPageIndex;
-                if (!list.HasMore)
-                {
-                    _complete = true;
-                    _totalPages = Math.Max(_totalPages, maxPage);
-                }
+                if (_disposed) return false;
+                Remember(groupIndex, list);
             }
 
             return true;
@@ -196,6 +171,39 @@ public sealed class OnlinePageIndex : IDisposable
         {
             _groupGate.Release();
         }
+    }
+
+    /// <summary>打开阅读器时复用详情页已经取得的页面引用，不持有详情控件或图片。</summary>
+    internal void Seed(EhPageList? list)
+    {
+        if (list is not { Pages.Count: > 0 }) return;
+        lock (_gate)
+        {
+            if (_disposed || _groups.ContainsKey(list.PageIndex)) return;
+            Remember(list.PageIndex, list);
+            _groups[list.PageIndex] = Task.FromResult(true);
+        }
+    }
+
+    // 调用方持有 _gate，保证分组和页号索引一起更新。
+    private void Remember(int groupIndex, EhPageList list)
+    {
+        int maxPage = 0;
+        foreach (EhPageRef page in list.Pages)
+        {
+            _pages[page.Page] = page;
+            maxPage = Math.Max(maxPage, page.Page);
+        }
+
+        if (groupIndex == 0)
+        {
+            int size = list.GroupSize > 0 ? list.GroupSize : maxPage;
+            _pageSize = list.HasMore ? size : Math.Max(size, _expectedPages);
+        }
+
+        _totalPages = Math.Max(_totalPages, maxPage);
+        _lastGroupSeen = Math.Max(_lastGroupSeen, Math.Max(groupIndex, list.LastPageIndex));
+        if (!list.HasMore && maxPage >= _expectedPages) _complete = true;
     }
 
     public void Dispose()

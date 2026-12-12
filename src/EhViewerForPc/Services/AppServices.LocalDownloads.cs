@@ -118,17 +118,28 @@ public sealed partial class AppServices
         before.HasNaturalPageNames == after.HasNaturalPageNames && before.LastWriteUtc == after.LastWriteUtc &&
         before.HeaderError == after.HeaderError && before.MissingRanges.SequenceEqual(after.MissingRanges);
 
+    internal bool TryGetLocalRetrySource(GalleryInfo info, out string root, out string galleryToken)
+    {
+        root = galleryToken = string.Empty;
+        if (info.Gid is not > 0 || info.HasGidConflict || info.HasNaturalPageNames) return false;
+        root = Settings.Sources.FirstOrDefault(s => s.Id == info.SourceId && s.Enabled)?.RootPath ?? string.Empty;
+        galleryToken = info.Token;
+        if (galleryToken.Length == 0) galleryToken = Works.Get(info.WorkId)?.Token ?? string.Empty;
+        if (root.Length == 0 || galleryToken.Length == 0)
+        {
+            var task = Downloads.Tasks.FirstOrDefault(t => t.Gid == info.Gid && PathIdentity.Comparer.Equals(t.FolderPath, info.FolderPath));
+            if (root.Length == 0) root = task?.DestinationRoot ?? string.Empty;
+            if (galleryToken.Length == 0) galleryToken = task?.Token ?? string.Empty;
+        }
+        return root.Length > 0 && galleryToken.Length > 0;
+    }
+
     internal async Task RetryLocalPageAsync(GalleryInfo info, GalleryPage page, CancellationToken token,
         IProgress<ImageLoadStatus>? progress = null)
     {
-        var task = Downloads.Tasks.FirstOrDefault(t => PathIdentity.Comparer.Equals(t.FolderPath, info.FolderPath));
-        string? root = Settings.Sources.FirstOrDefault(s => s.Id == info.SourceId && s.Enabled)?.RootPath ?? task?.DestinationRoot;
-        string galleryToken = info.Token;
-        if (galleryToken.Length == 0) galleryToken = Works.Get(info.WorkId)?.Token ?? string.Empty;
-        if (galleryToken.Length == 0) galleryToken = task?.Token ?? string.Empty;
-        if (info.Gid is not > 0 || info.HasGidConflict || info.HasNaturalPageNames || string.IsNullOrEmpty(root) || string.IsNullOrEmpty(galleryToken))
+        if (!TryGetLocalRetrySource(info, out string root, out string galleryToken))
             throw new IOException("此副本缺少可用的原画廊链接或原始页号，只能重新载入本地文件。");
-        var details = new EhGalleryDetails { Gid = info.Gid.Value, Token = galleryToken, Pages = info.ExpectedPages ?? 0, Title = info.Title };
+        var details = new EhGalleryDetails { Gid = info.Gid!.Value, Token = galleryToken, Pages = info.ExpectedPages ?? 0, Title = info.Title };
         await Downloads.RedownloadPageAsync(details, page.Number, info.FolderPath, root, page.Primary?.FilePath, token, progress);
         var source = Settings.Sources.FirstOrDefault(s => s.Id == info.SourceId && s.Enabled)?.Clone();
         if (source is null) return;

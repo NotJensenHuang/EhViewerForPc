@@ -17,6 +17,15 @@ public interface IOnlineHost
 
     void OpenGallery(EhGallerySummary summary);
 
+    void ReadOnline(EhGallerySummary summary, int? page = null, string? pageHash = null);
+
+    void SearchOnline(EhSite site, EhSearchRequest request);
+    void OpenMyTags(EhSite site, string term = "");
+    void HideTagLocally(string term);
+    void RefreshFavoriteBadges(IReadOnlySet<long> gids, bool? cloud = null);
+
+    Task PrepareCoverSearchAsync(RemoteImageRequest cover, long gid);
+
     Task DownloadAsync(EhGallerySummary summary);
 
     Task DownloadDetailsAsync(EhGalleryDetails details, ImageQuality quality);
@@ -37,7 +46,10 @@ public interface IOnlineHost
 }
 
 /// <summary>Online reading request: which gallery, at which image size.</summary>
-public sealed record OnlineReadRequest(EhGalleryDetails Details, ImageQuality Quality);
+public sealed record OnlineReadRequest(EhGalleryDetails Details, ImageQuality Quality,
+    int? InitialPageNumber = null, EhPageList? Preview = null);
+
+public sealed record OnlineCardReadRequest(EhGallerySummary Summary, int? Page, string? PageHash);
 
 /// <summary>Download reading request: the task and the folder snapshot to read.</summary>
 public sealed record DownloadReadRequest(EhViewerForPc.Core.Download.DownloadTask Task, GalleryInfo Info);
@@ -65,12 +77,17 @@ public sealed partial class OnlineGalleryItemViewModel : ObservableObject
     private ReadingProgress? _progress;
     private bool _isLocal;
     private bool _isLocalComplete;
+    private readonly OnlineFeedViewModel? _feed;
+    [ObservableProperty] private bool _selectedForBatch;
+    public bool Selecting => _feed?.Selecting == true;
+    internal void RefreshSelectionMode() => OnPropertyChanged(nameof(Selecting));
 
-    public OnlineGalleryItemViewModel(EhGallerySummary summary, IImageRequest cover, IOnlineHost host)
+    public OnlineGalleryItemViewModel(EhGallerySummary summary, IImageRequest cover, IOnlineHost host, OnlineFeedViewModel? feed = null)
     {
         Summary = summary;
         CoverRequest = cover;
         _host = host;
+        _feed = feed;
         CategoryBrush = new SolidColorBrush(Color.Parse(summary.CategoryColor));
         _isLocal = host.HasLocalCopy(summary.Gid, requireComplete: false);
         _isLocalComplete = host.HasLocalCopy(summary.Gid);
@@ -81,14 +98,21 @@ public sealed partial class OnlineGalleryItemViewModel : ObservableObject
     public IImageRequest CoverRequest { get; }
 
     [RelayCommand]
-    private void Open() => _host.OpenGallery(Summary);
+    private void Open()
+    {
+        if (Selecting) _feed!.ToggleItem(this);
+        else _host.OpenGallery(Summary);
+    }
+
+    [RelayCommand]
+    private void ReadOnline() => _host.ReadOnline(Summary);
 
     [RelayCommand]
     private Task Download() => _host.DownloadAsync(Summary);
 
     [RelayCommand]
     private void OpenInBrowser() =>
-        _host.OpenExternal(EhUrls.Detail(_host.Site, Summary.Gid, Summary.Token));
+        _host.OpenExternal(EhUrls.Detail(Summary.Site ?? _host.Site, Summary.Gid, Summary.Token));
 
     [RelayCommand]
     private void SearchGid() => _host.SearchTag("gid:" + Summary.Gid);
@@ -170,9 +194,21 @@ public sealed partial class OnlineGalleryItemViewModel : ObservableObject
     };
 
     public bool HasProgress => ProgressText.Length > 0;
-    public bool IsFavorite => _progress?.Favorite == true;
+    public bool IsFavorite => Summary.IsCloudFavorite || _progress?.Favorite == true;
+    public string FavoriteBadge => (Summary.IsCloudFavorite, _progress?.Favorite == true) switch
+    {
+        (true, true) => "♥ 云端和本地",
+        (true, _) => "♥ 云端",
+        (_, true) => "♥ 本地",
+        _ => string.Empty,
+    };
 
-    public string FavoriteBadge => IsFavorite ? "♥" : string.Empty;
+    public void SetCloudFavorite(bool value)
+    {
+        Summary.IsCloudFavorite = value;
+        OnPropertyChanged(nameof(IsFavorite));
+        OnPropertyChanged(nameof(FavoriteBadge));
+    }
 
     public string TooltipText
     {
@@ -256,6 +292,9 @@ public sealed class TagChip
     public bool IsNamespace { get; init; }
     public string NamespaceLabel { get; init; } = string.Empty;
     public System.Windows.Input.ICommand? Command { get; init; }
+    public IRelayCommand? ManageCommand { get; init; }
+    public IRelayCommand? HideCommand { get; init; }
+    public bool HasOnlineActions => ManageCommand != null;
 }
 
 /// <summary>One comment row; voting is delegated to the detail view model.</summary>
@@ -272,15 +311,31 @@ public sealed partial class CommentItemViewModel : ObservableObject
     public EhComment Comment { get; }
     public long Id => Comment.Id;
     public string User => Comment.User.Length > 0 ? Comment.User : "匿名";
-    public string PostedText => Comment.PostedText;
+    public string PostedText => Comment.EditedAt.Length > 0
+        ? $"{Comment.PostedText} · 编辑于 {Comment.EditedAt}"
+        : Comment.IsEdited ? Comment.PostedText + " · 已编辑" : Comment.PostedText;
     public string ScoreText => Comment.ScoreText;
     public string Text => Comment.Text;
+    public string CopyText()
+    {
+        var targets = Comment.Parts.Where(p => p.Link != null).Select(p => p.Link!.AbsoluteUri)
+            .Where(url => !Text.Contains(url, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal);
+        string links = string.Join(Environment.NewLine, targets);
+        return links.Length == 0 ? Text : Text + Environment.NewLine + links;
+    }
     public bool IsUploader => Comment.IsUploader;
     public bool IsEdited => Comment.IsEdited;
     public string VoteDetail => Comment.VoteDetail;
     public bool HasVoteDetail => Comment.VoteDetail.Length > 0;
-    public bool CanVote => _owner.CanInteract && Comment.Id > 0;
-    public bool CanEdit => _owner.CanInteract && Comment.CanEdit;
+    public bool CanVoteUp => _owner.CanInteract && Comment.Id > 0 && Comment.CanVoteUp;
+    public bool CanVoteDown => _owner.CanInteract && Comment.Id > 0 && Comment.CanVoteDown;
+    public string UpText => Comment.Vote == 1 ? "撤销赞成" : "赞成";
+    public string DownText => Comment.Vote == -1 ? "撤销反对" : "反对";
+    public bool CanEdit => _owner.CanInteract && Comment.Id > 0 && Comment.CanEdit;
+    public bool CanBlock => !Comment.CanEdit && !string.IsNullOrWhiteSpace(Comment.User);
+
+    [RelayCommand]
+    private void BlockUser() => _owner.BlockCommentUser(this);
     public string UploaderBadge => Comment.IsUploader ? "上传者" : string.Empty;
 
     [RelayCommand]
@@ -290,12 +345,21 @@ public sealed partial class CommentItemViewModel : ObservableObject
     private Task VoteDown() => _owner.VoteCommentAsync(this, -1);
 
     [RelayCommand]
-    private void Edit() => _owner.StartEditComment(this);
+    private Task EditAsync() => _owner.StartEditCommentAsync(this);
 
-    public void ApplyScore(int score)
+    [RelayCommand]
+    private void OpenLink(Uri link) => _owner.OpenCommentLink(link);
+
+    public void ApplyVote(EhCommentActionResult result)
     {
-        Comment.Score = score;
+        Comment.Score = result.Score;
+        Comment.Vote = result.Vote;
+        Comment.VoteDetail = result.VoteDetail;
         OnPropertyChanged(nameof(ScoreText));
+        OnPropertyChanged(nameof(UpText));
+        OnPropertyChanged(nameof(DownText));
+        OnPropertyChanged(nameof(VoteDetail));
+        OnPropertyChanged(nameof(HasVoteDetail));
     }
 }
 

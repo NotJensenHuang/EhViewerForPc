@@ -384,29 +384,31 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
         if (_disposed || _isRetrying) return;
         int index = _pages.FindIndex(page => page.Number == pageNumber);
         if (index < 0) return;
-        if (!_source.CanRedownload)
-        {
-            _retryStatusText = "此副本缺少可用的原画廊链接或原始页号，无法在线重下。";
-            OnPropertyChanged(nameof(RetryStatusText));
-            OnPropertyChanged(nameof(HasRetryStatus));
-            return;
-        }
-
+        bool localOnly = _source is LocalReaderSource && !_source.CanRedownload;
         if (index == _index) CloseTranslation();
         _retryPageNumber = pageNumber;
-        SetRetryState(true, -1, $"正在重新下载第 {pageNumber} 页…");
+        SetRetryState(true, -1, localOnly ? $"正在重新载入第 {pageNumber} 页…" : $"正在重新下载第 {pageNumber} 页…");
         try
         {
             if (_source is LocalReaderSource local)
             {
-                var progress = new Progress<ImageLoadStatus>(OnRetryProgress);
-                await local.RedownloadPageAsync(index, _lifetime.Token, progress).ConfigureAwait(true);
+                if (!localOnly)
+                {
+                    var progress = new Progress<ImageLoadStatus>(OnRetryProgress);
+                    await local.RedownloadPageAsync(index, _lifetime.Token, progress).ConfigureAwait(true);
+                }
                 await local.ReloadPageAsync(index, _lifetime.Token).ConfigureAwait(true);
                 if (_disposed) return;
                 ApplyReloadedPage(index);
                 await RefineReloadedPageAsync(index).ConfigureAwait(true);
                 if (_disposed) return;
-                SetRetryState(false, -1, $"第 {pageNumber} 页已重新下载");
+                if (localOnly)
+                {
+                    const string reason = "此副本缺少可用的原画廊链接或原始页号，只能重新载入本地文件。";
+                    SetRetryState(false, -1, reason);
+                    ShowRetryHint(index, reason);
+                }
+                else SetRetryState(false, -1, $"第 {pageNumber} 页已重新下载");
             }
             else
             {
@@ -422,11 +424,22 @@ public sealed partial class ReaderViewModel : ObservableObject, IDisposable
         {
             if (_disposed) return;
             SetRetryState(false, -1, error.Message);
+            ShowRetryHint(index, $"第 {pageNumber} 页重试失败，{error.Message}");
         }
         finally
         {
             if (!_disposed && _isRetrying) SetRetryState(false, -1, _retryStatusText);
         }
+    }
+
+    private void ShowRetryHint(int index, string message)
+    {
+        // 文件仍然可读时缺页面板不可见。仅在用户仍停留于该页时补充短提示。
+        if (index != _index || IsCurrentPageMissing) return;
+        _hintTimer.Stop();
+        RestoreHint = message;
+        ShowRestoreHint = true;
+        _hintTimer.Start();
     }
 
     private void OnRetryProgress(ImageLoadStatus status)

@@ -121,6 +121,8 @@ public partial class MainWindow : Window
         shell.BookmarksRequested += OnBookmarksRequested;
         shell.BookmarksDismissRequested += OnBookmarksDismissRequested;
         shell.GalleryRequested += OnGalleryRequested;
+        shell.MyTagsRequested += OnMyTagsRequested;
+        shell.CardReadRequested += OnCardReadRequested;
         shell.WebLoginRequested += OnWebLoginRequested;
         shell.Downloads.ArchiveRequested += (_, vm) => PushDocument(new ArchivePage(vm) { Title = vm.Title });
         shell.Downloads.ReadRequested += OnDownloadReadRequested;
@@ -313,13 +315,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnMyTagsRequested(EhSite site, string term)
+    {
+        if (_closing || _shell == null || _shell.Settings.IsSaving) return;
+        var vm = new UserTagsViewModel(AppServices.Current.Online, _shell, site, term);
+        PushDocument(new UserTagsPage(vm) { Title = "我的标签" });
+    }
+
     private void OnGalleryRequested(object? sender, EhGallerySummary summary)
     {
         if (_shell is null || _shell.Settings.IsSaving) return;
         var vm = new OnlineGalleryViewModel(AppServices.Current, _shell, summary);
         vm.ReadRequested += OnOnlineReadRequested;
-        vm.FavoriteChanged += (_, _) => _shell?.Favorites.RefreshAfterFavoriteChange();
-        vm.TagSearchRequested += (_, term) => _shell.SearchTag(term);
+        vm.FavoriteChanged += (_, _) =>
+        {
+            if (!vm.FavoriteNeedsCheck)
+                _shell.RefreshFavoriteBadges(new HashSet<long> { summary.Gid }, vm.IsFavorite);
+            _shell.Favorites.RefreshAfterFavoriteChange();
+        };
+        vm.TagSearchRequested += (_, term) => _shell.SearchOnline(vm.Details?.Site ?? summary.Site ?? _shell.Site,
+            new EhSearchRequest { Mode = EhSearchMode.Tag, Query = term, AdvancedEnabled = false });
         vm.TorrentsRequested += (_, details) => PushDocument(new TorrentPage(new TorrentViewModel(AppServices.Current, details)) { Title = "种子" });
         vm.ArchiveRequested += (_, details) => PushDocument(new ArchivePage(_shell.Downloads.GetArchiveSession(details, _shell)) { Title = "归档下载" });
         PushDocument(new OnlineGalleryPage(vm) { Title = summary.Title });
@@ -428,18 +443,48 @@ public partial class MainWindow : Window
             ReleaseUnusedDocuments();
     }
 
-    private async void OnOnlineReadRequested(object? sender, OnlineReadRequest request)
+    private async void OnCardReadRequested(object? sender, OnlineCardReadRequest request)
     {
-        _imageReadSequence++;
+        if (_shell is null || _shell.Settings.IsSaving) return;
+        long sequence = ++_imageReadSequence;
+        var client = AppServices.Current.Online;
+        var summary = request.Summary;
+        EhSite site = summary.Site ?? client.Site;
+        try
+        {
+            _shell.Notify("正在打开在线阅读…");
+            string token = request.PageHash is { } hash && request.Page is int page
+                ? await client.GetGalleryTokenAsync(site, summary.Gid, hash, page, _lifetime.Token)
+                : summary.Token;
+            if (_closing || sequence != _imageReadSequence) return;
+            var details = await client.GetDetailsAsync(summary.Gid, token, _lifetime.Token, site);
+            if (_closing || sequence != _imageReadSequence) return;
+            await OpenOnlineReaderAsync(new(details, AppServices.Current.Settings.ImageQuality), request.Page);
+        }
+        catch (OperationCanceledException) when (_closing) { }
+        catch (Exception ex)
+        {
+            if (!_closing && sequence == _imageReadSequence) _shell.Notify("在线读取失败：" + ex.Message);
+        }
+    }
+
+    private async void OnOnlineReadRequested(object? sender, OnlineReadRequest request) =>
+        await OpenOnlineReaderAsync(request, request.InitialPageNumber);
+
+    private async Task OpenOnlineReaderAsync(OnlineReadRequest request, int? page)
+    {
         if (_shell is null || _shell.Settings.IsSaving) return;
         string workId = request.Details.Gid.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (ActiveReader is { } current && current.ViewModel.Source.ProgressKey == workId) return;
         if (!_openingReaders.Add(workId)) return;
+        long sequence = ++_imageReadSequence;
         try
         {
             EhGalleryDetails details = request.Details;
             OnlinePageIndex index = OnlinePageIndex.ForClient(
                 AppServices.Current.Online, details.Gid, details.Token, details.Pages, details.Site);
+            index.Seed(details.FirstPreview);
+            index.Seed(request.Preview);
 
             // The detail page normally carries the page count. Only when it does
             // not is a single preview request awaited — never the whole list.
@@ -447,14 +492,14 @@ public partial class MainWindow : Window
             {
                 _shell.Notify("正在获取页数…");
                 await index.PrimeAsync(_lifetime.Token).ConfigureAwait(true);
-                if (_closing || _shell.Settings.IsSaving)
+                if (_closing || sequence != _imageReadSequence || _shell.Settings.IsSaving)
                 {
                     index.Dispose();
                     return;
                 }
             }
 
-            if (index.PageCount <= 0)
+            if (index.PageCount <= 0 || page > index.PageCount || page is <= 0)
             {
                 index.Dispose();
                 _shell.Notify("没有可阅读的页面");
@@ -464,7 +509,7 @@ public partial class MainWindow : Window
             // Navigation happens before any page image is requested: the reader
             // shows logical page slots immediately and resolves pages on demand.
             var source = new OnlineReaderSource(AppServices.Current, details, index, request.Quality);
-            PushDocument(new ReaderPage(new ReaderViewModel(AppServices.Current, source)) { Title = details.DisplayTitle });
+            PushDocument(new ReaderPage(new ReaderViewModel(AppServices.Current, source, page)) { Title = details.DisplayTitle });
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { _shell.Notify("在线读取失败：" + ex.Message); }
@@ -554,6 +599,7 @@ public partial class MainWindow : Window
     }
     private void OnNavigated(object sender, FANavigationEventArgs e)
     {
+        _imageReadSequence++;
         _navigationFactory.RestoreTarget = null;
         if (e.Content is not Control view || !_targets.TryGetValue(view, out var target)) return;
         _syncingNavigation = true;
@@ -634,6 +680,7 @@ public partial class MainWindow : Window
         if (_shell is not null)
         {
             _shell.NavigationRequested -= OnNavigationRequested;
+            _shell.MyTagsRequested -= OnMyTagsRequested;
             _shell.BookmarksRequested -= OnBookmarksRequested;
             _shell.BookmarksDismissRequested -= OnBookmarksDismissRequested;
         }

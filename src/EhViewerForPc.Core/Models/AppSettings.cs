@@ -419,6 +419,12 @@ public sealed class OnlineSettings
         "https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.json.gz";
 
     public bool ShowTagTranslations { get; set; } = true;
+    public bool ShowGalleryComments { get; set; } = true;
+    public bool ShowGalleryRating { get; set; } = true;
+    public HashSet<string> BlockedCommentUsers { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>默认收藏夹。-2 为本地，-1 为每次选择，0 到 9 为云端分类。</summary>
+    public int DefaultFavoriteSlot { get; set; } = -1;
+    public int HistoryDisplayLimit { get; set; }
 
     public string TagTranslationUrl { get; set; } = DefaultTagTranslationUrl;
 
@@ -433,6 +439,10 @@ public sealed class OnlineSettings
     {
         if (string.IsNullOrWhiteSpace(TagTranslationUrl)) TagTranslationUrl = DefaultTagTranslationUrl;
         TagTranslationUrl = TagTranslationUrl.Trim();
+        if (DefaultFavoriteSlot is < -2 or > 9) DefaultFavoriteSlot = -1;
+        if (HistoryDisplayLimit is not (0 or 100 or 500 or 1000)) HistoryDisplayLimit = 0;
+        BlockedCommentUsers = (BlockedCommentUsers ?? []).Where(user => !string.IsNullOrWhiteSpace(user))
+            .Select(user => user.Trim()).ToHashSet(StringComparer.Ordinal);
         Filters ??= [];
         Filters.RemoveAll(f => f is null);
         foreach (FilterRule rule in Filters)

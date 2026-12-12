@@ -84,12 +84,24 @@ Online browsing is available on first launch. To use the local library, point "L
   - Front, popular, subscriptions and rankings are tabs in Online Browsing; gallery lists, searches and favourites append results near the bottom, retaining loaded items on failure with retry; search and browsing share one page, and `Ctrl+F` focuses the search box
   - Keyword and tag syntax, categories, title / tag / description / torrent-filename scopes, minimum rating, page ranges and language / uploader / tag exclusions; the 15 most recent searches are kept
   - Paste an E-Hentai or ExHentai gallery link into the Online Browsing search box and press `Enter` or click Search to open its details on the linked site. The cover loads from the detail page. Use Copy Link to copy the gallery URL to the clipboard
+  - Search and comments recognize gallery, single-page `/s/`, multi-page `/mpv/`, tag, uploader and common listing links. Single-page links open the reader at the specified page. Legacy lofi links use the main site
   - Online image search supports similarity scanning, cover-only results and inclusion of removed galleries; the image is submitted only when "Upload and search" is clicked. Tag lookup queries the local tag database in Chinese or English and inserts canonical namespaced tags
   - Bookmarks open in a dialog without navigating away or expanding advanced search; they store complete search queries with editing, reordering and deletion; the app can import the original app's exported `.db` (read-only `QUICK_SEARCH` access) and JSON bookmarks, and export a `.db` the original app can read
   - Online cards show a separate rating row and an opaque local / incomplete-copy badge below the title, refreshing after library scans; local read buttons have an opaque backing
-  - The detail page shows cover, title, category, page count, rating, size, language, uploader, tags and reading progress; clicking a tag searches for it, and the primary button switches to "Read locally" when a local copy exists
-  - Detail actions: five-star rating, reading and posting comments, torrent list (save `.torrent` / copy link) and archive download (Original / Resampled); favouriting uses a confirmation dialog, and cancelling sends no request
-  - List filters hide or exclusively show items by tag, title or uploader and apply to the front page, search results and favourites; tag translation data can be updated manually
+  - Click an online card for details or choose Read Online from its context menu to start reading. Favourite badges distinguish cloud, local and combined favourites
+  - Online details let you enlarge the cover, copy individual fields, search by category, uploader or tag, and open the parent gallery and newer versions. The primary button switches to “Read locally” when a local copy exists
+  - Expand previews to browse thumbnails by group or enter a group number. Select a thumbnail to start reading online at the original page number. Returning to details retains the selected group
+  - “Similar galleries” searches the title without group markers, falling back to an artist tag or the uploader. “Search by cover” prepares the cover for online image search. Only “Upload and search” sends the image. Refreshing the list does not upload it again
+  - Choose a rating from 0.5 to 5 stars in half-star increments, then confirm to submit. The torrent list lets you save a `.torrent` file or copy the link. Cancelling or closing the favourites dialog sends no favourite request
+  - Comments preserve line breaks, basic formatting and HTTP(S) links. Hover to see the URL or focus with `Tab`, select a link with the arrow keys and press `Enter`. External links open in the browser. Images appear as links. Copy Comment includes URLs hidden behind link labels
+  - Posting, editing, voting and withdrawing votes follow site permissions. Editing fetches the original text and preserves any draft if fetching fails. Saving or cancelling restores the previous draft
+  - Block a commenter by exact, case-sensitive username. Manage the list under Settings → Browsing or hide comments and ratings independently in online details. Hiding comments keeps the current draft
+  - My Tags lists the current site tag set. Select a tag to search, or confirm watching, hiding or deleting a tag. Right-click a gallery tag to copy its original name, hide it locally or open My Tags
+  - Save an online gallery locally without downloading it. Switch between local and cloud favourites, view group names and counts supplied by the site, sort by date added or published, and jump to a page or date. Random selection uses only loaded results
+  - Set a default favourites folder. Select individual galleries or all loaded results to queue downloads or add local favourites. In Favourites, move cloud entries between groups, remove entries or copy between local and cloud collections. Copies retain the source. Existing download tasks keep their state. Failed and unprocessed items stay selected
+  - History can show all entries or the latest 100, 500 or 1,000. Right-click to toggle a local favourite or download a linked gallery without a readable local copy. Confirming Clear History hides all local history, including entries outside the display limit, and keeps progress, files and favourites
+  - Choose direct download or H@H when available. Review cost, size and destination before confirming. Direct downloads go to `archives` under the download root. H@H requests go to the assigned client
+  - Front page, search and cloud favourites support hide and include-only rules. Titles use substring matching. Uploaders and tags use exact names. Use `artist:alice` for a specific tag or `artist:` for a namespace. Missing fields are fetched in batches on demand and count as unmatched if still unavailable. Local favourites ignore online filters. Tag translations can be updated manually
   - Images use resized variants by default, with 780 / 980 / 1280 / 1600 / 2400px or original options; caches are keyed by quality and download tasks record the quality selected when queued
 
 - 🔍 **Local Image Search (optional, off by default)**
@@ -333,7 +345,7 @@ The online parser is covered by fixtures captured from fixed page structures; `-
 - Tag translation data comes from a third-party community project and must be updated manually on first use
 - Original images depend on links exposed on the view page; a resized image is used when the link is absent
 - Image access is subject to account and IP quotas. View-page requests are serialized, but bulk downloads can still trigger rate limiting
-- Favourite category names are local display labels and are not written back to the account
+- Custom favourite category names are local display labels. Changing cloud sort order may also affect the website. After cancelling a cloud operation, refresh to check any requests already sent
 - Continuous and horizontal modes fit whole pages to the viewport and have no in-page zoom (single-page mode supports 1x–8x)
 - Page and cover bitmaps are owned by their controls. Download events update the affected copy, and a manual refresh picks up external file changes
 - Recall on a real image library and full-library search performance for local image search are not verified

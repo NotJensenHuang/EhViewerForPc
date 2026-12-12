@@ -37,21 +37,31 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     private FeedOption? _selectedSlot;
     private FeedOption _selectedQuality = new("orig", "原图");
 
-    private int _myRating;
+    private double _myRating;
+    private double? _selectedStars;
     private string _ratingStatus = string.Empty;
     private string _commentText = string.Empty;
     private string _commentStatus = string.Empty;
     private bool _postingComment;
     private bool _loadingComments;
     private long? _editingCommentId;
+    private bool _fetchingOriginal;
+    private bool _voting;
+    private string _draft = string.Empty;
 
     public OnlineGalleryViewModel(AppServices services, IOnlineHost host, EhGallerySummary summary)
     {
         _services = services;
         _host = host;
         _summary = summary;
-        Presentation = new(services, term => TagSearchRequested?.Invoke(this, term));
+        Presentation = new(services, term => TagSearchRequested?.Invoke(this, term))
+        {
+            EnableCoverZoom = true,
+            ManageTag = term => _host.OpenMyTags(_details?.Site ?? _summary.Site ?? _host.Site, term),
+            HideTag = _host.HideTagLocally,
+        };
         _host.LocalStateChanged += OnWorkStateChanged;
+        _services.GalleryPreferencesChanged += OnGalleryPreferencesChanged;
         _services.Downloads.Changed += OnWorkStateChanged;
 
         RebuildFavoriteSlots();
@@ -60,7 +70,7 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
         Title = summary.Title;
         if (summary.ThumbUrl.Length > 0)
         {
-            _coverRequest = _services.OnlineImages.CreateThumbnailRequest(summary.ThumbUrl, "work:" + summary.Gid);
+            _coverRequest = _services.OnlineImages.CreateThumbnailRequest(summary.ThumbUrl, "work:" + summary.Gid, summary.Site);
         }
         Presentation.Apply(new WorkRecord { WorkId = summary.Gid.ToString(), Gid = summary.Gid, Title = summary.Title, PageCount = summary.Pages }, _coverRequest, fallbackTags: summary.Tags);
     }
@@ -96,7 +106,10 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     public IImageRequest? CoverRequest
     {
         get => _coverRequest;
-        private set => SetProperty(ref _coverRequest, value);
+        private set
+        {
+            if (SetProperty(ref _coverRequest, value)) OnPropertyChanged(nameof(CanSearchCover));
+        }
     }
 
     public bool IsLoading
@@ -112,6 +125,7 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     }
 
     public bool IsSignedIn => _services.Online.IsSignedIn;
+    public int DefaultFavoriteSlot => _services.Settings.Online.DefaultFavoriteSlot;
 
     /// <summary>API identity is only present for signed-in users.</summary>
     public bool CanInteract => _details?.CanUseApi == true;
@@ -146,6 +160,7 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     {
         if (_disposed) return;
         OnPropertyChanged(nameof(IsInLocalLibrary)); OnPropertyChanged(nameof(HasPartialLocalCopy));
+        OnPropertyChanged(nameof(LocalFavoriteText));
         OnPropertyChanged(nameof(ReadButtonText)); OnPropertyChanged(nameof(DownloadButtonText)); OnPropertyChanged(nameof(CanDownload));
     }, DispatcherPriority.Background);
 
@@ -220,7 +235,7 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
         }
     }
 
-    public string FavoriteText => _isFavorite ? "已收藏" : "收藏";
+    public string FavoriteText => _isFavorite ? "已云端收藏" : "云端收藏";
 
     /// <summary>Category shown next to the favourite button; never a guessed slot.</summary>
     public string FavoriteSlotText => !_isFavorite
@@ -262,7 +277,7 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     public bool CanOpenFavoriteDialog => _details is not null && !FavoriteBusy;
 
     /// <summary>Explains the sign-in requirement without opening the dialog.</summary>
-    public void NotifySignInRequired() => _host.Notify("收藏需要先登录 E-Hentai 账号");
+    public void NotifySignInRequired() => _host.Notify("云端收藏需要先登录 E-Hentai 账号");
 
     /// <summary>Real categories only (0–9), used by the confirmation dialog.</summary>
     public IReadOnlyList<FeedOption> FavoriteCategories => FavoriteSlots
@@ -281,24 +296,20 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
         }
     }
 
-    /// <summary>The rating this window submitted (0 = not rated here).</summary>
-    public int MyRating
-    {
-        get => _myRating;
-        private set
-        {
-            if (!SetProperty(ref _myRating, value))
-            {
-                return;
-            }
+    public IReadOnlyList<double> StarOptions { get; } = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 
-            OnPropertyChanged(nameof(MyRatingText));
+    public double? SelectedStars
+    {
+        get => _selectedStars;
+        set
+        {
+            if (SetProperty(ref _selectedStars, value)) OnPropertyChanged(nameof(HasSelectedStars));
         }
     }
 
-    public string MyRatingText => _myRating <= 0
-        ? "未评分"
-        : new string('★', _myRating) + new string('☆', 5 - _myRating);
+    public bool HasSelectedStars => SelectedStars.HasValue;
+    public double MyRating => _myRating;
+    public string MyRatingText => _myRating <= 0 ? "本次未评分" : $"已评 {_myRating:0.#} 星";
 
     public string RatingStatus
     {
@@ -328,7 +339,7 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
         get => _postingComment;
         private set
         {
-            if (SetProperty(ref _postingComment, value)) OnPropertyChanged(nameof(CanPostComment));
+            if (SetProperty(ref _postingComment, value)) NotifyCommentState();
         }
     }
 
@@ -337,19 +348,33 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
         get => _loadingComments;
         private set
         {
-            if (SetProperty(ref _loadingComments, value)) OnPropertyChanged(nameof(CanPostComment));
+            if (SetProperty(ref _loadingComments, value)) NotifyCommentState();
         }
     }
 
-    public bool CanPostComment => IsSignedIn && !PostingComment && !LoadingComments;
+    public bool ShowGalleryComments => _services.Settings.Online.ShowGalleryComments;
+    public bool ShowGalleryRating => _services.Settings.Online.ShowGalleryRating;
+    public bool CommentBoxEnabled => ShowGalleryComments && !PostingComment && !_fetchingOriginal;
+    public bool CanRefreshComments => CommentBoxEnabled && !LoadingComments && !_voting;
+    public bool CanPostComment => IsSignedIn && CanRefreshComments && (IsEditingComment || _details?.CanPostComment == true);
 
-    public string CommentHeader => Comments.Count > 0 ? $"评论（{Comments.Count}）" : "评论";
+    private void NotifyCommentState()
+    {
+        OnPropertyChanged(nameof(CommentBoxEnabled));
+        OnPropertyChanged(nameof(CanRefreshComments));
+        OnPropertyChanged(nameof(CanPostComment));
+    }
+
+    private int _blockedCount;
+    public string CommentHeader => _blockedCount > 0 ? $"评论（{Comments.Count}）· 已屏蔽 {_blockedCount} 条" :
+        Comments.Count > 0 ? $"评论（{Comments.Count}）" : "评论";
 
     public bool IsEditingComment => _editingCommentId is not null;
 
     public string CommentSubmitText => IsEditingComment ? "保存修改" : "发布评论";
 
     public bool HasComments => Comments.Count > 0;
+    public string EmptyCommentText => _blockedCount > 0 ? "已加载的评论均已屏蔽，可在设置的“浏览”中解除" : "还没有评论";
 
     public bool HasMoreComments => _details?.HasMoreComments == true;
 
@@ -401,10 +426,15 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     internal void ApplyDetails(EhGalleryDetails details)
     {
         _details = details;
+        OnPropertyChanged(nameof(HasDetails));
+        ResetPreviews(details);
         OnWorkStateChanged(this, EventArgs.Empty);
         Title = details.DisplayTitle.Length > 0 ? details.DisplayTitle : _summary.Title;
         StatusText = string.Empty;
-        MyRating = 0;
+        _myRating = 0;
+        SelectedStars = null;
+        OnPropertyChanged(nameof(MyRating));
+        OnPropertyChanged(nameof(MyRatingText));
         RatingStatus = string.Empty;
         CommentStatus = string.Empty;
 
@@ -413,30 +443,52 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
             CoverRequest = _services.OnlineImages.CreateThumbnailRequest(details.ThumbUrl, "work:" + details.Gid, details.Site);
         }
 
-        BuildTags(details);
+        BuildMetadata(details);
         SetFavoriteState(details.IsFavorited, details.FavoriteSlot);
         RebuildComments(details.Comments);
         RaiseMetadata();
     }
 
-    private void BuildTags(EhGalleryDetails details)
+    private void OnGalleryPreferencesChanged(object? sender, EventArgs e)
     {
-        var work = WorkRecord.FromDetails(details);
-        _services.Works.Upsert(work);
-        Presentation.Apply(work, CoverRequest);
+        if (_disposed) return;
+        OnPropertyChanged(nameof(ShowGalleryComments));
+        OnPropertyChanged(nameof(ShowGalleryRating));
+        if (_details is { } details)
+        {
+            if (_ratingVisible != ShowGalleryRating) BuildMetadata(details, persist: false);
+            else RebuildComments(details.Comments);
+        }
+        NotifyCommentState();
+    }
+
+    internal void BlockCommentUser(CommentItemViewModel item)
+    {
+        if (_disposed || !CanRefreshComments || !item.CanBlock || !Comments.Contains(item)) return;
+        if (_services.SetCommentUserBlocked(item.Comment.User, true))
+            CommentStatus = $"已屏蔽 {item.User}，可在设置的“浏览”中解除";
     }
 
     private void RebuildComments(IEnumerable<EhComment> comments)
     {
         Comments.Clear();
+        _blockedCount = 0;
+        var blocked = _services.Settings.Online.BlockedCommentUsers;
         foreach (EhComment comment in comments)
         {
+            if (!ShowGalleryComments) break;
+            if (blocked.Contains(comment.User))
+            {
+                _blockedCount++;
+                continue;
+            }
             comment.IsUploader = comment.User.Length > 0 &&
                                  string.Equals(comment.User, _details?.Uploader, StringComparison.OrdinalIgnoreCase);
             Comments.Add(new CommentItemViewModel(comment, this));
         }
 
         OnPropertyChanged(nameof(HasComments));
+        OnPropertyChanged(nameof(EmptyCommentText));
         OnPropertyChanged(nameof(CommentHeader));
         OnPropertyChanged(nameof(HasMoreComments));
     }
@@ -691,10 +743,14 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void ReadOnline()
     {
-        if (_details is null) return;
-        ReadRequested?.Invoke(this, new OnlineReadRequest(_details, SelectedQuality.Key == "orig"
-            ? ImageQuality.Original
-            : ImageQuality.Resampled));
+        StartOnlineReading(null);
+    }
+
+    private void StartOnlineReading(int? page)
+    {
+        if (_disposed || _details is null) return;
+        var quality = IsOriginalQuality ? ImageQuality.Original : ImageQuality.Resampled;
+        ReadRequested?.Invoke(this, new OnlineReadRequest(_details, quality, page, _previewPage));
     }
 
     [RelayCommand]
@@ -726,6 +782,11 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
         ArchiveRequested?.Invoke(this, _details);
     }
 
+    internal void NotifyCommentCopyResult(bool copied)
+    {
+        if (!_disposed) _host.Notify(copied ? "评论和链接已复制" : "无法复制评论，请重试");
+    }
+
     internal void NotifyLinkCopyResult(bool copied)
     {
         if (!_disposed) _host.Notify(copied ? "画廊链接已复制" : "无法复制画廊链接，请重试");
@@ -748,40 +809,38 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     }
 
     [RelayCommand]
-    private async Task RateAsync(string? stars)
+    private async Task RateAsync()
     {
-        if (_details is null) return;
-        if (!CanInteract)
+        if (_disposed || !ShowGalleryRating || _details is not { } details || SelectedStars is not double stars || !StarOptions.Contains(stars)) return;
+        if (!details.CanUseApi)
         {
             RatingStatus = "评分需要登录（匿名页面没有 API 身份）";
             return;
         }
 
-        if (!int.TryParse(stars, out int value) || value is < 1 or > 5) return;
-
         RatingStatus = "正在提交评分…";
         try
         {
-            (double average, int count, string? error) = await _services.Online
-                .RateGalleryAsync(_details, value, _lifetime.Token)
-                .ConfigureAwait(true);
-
-            if (error is not null)
+            var (average, count, error) = await _services.Online.RateGalleryAsync(details, stars, _lifetime.Token);
+            if (_disposed || details != _details) return;
+            if (error != null)
             {
                 RatingStatus = "评分失败：" + error;
                 return;
             }
 
-            _details.Rating = average;
-            _details.RatingCount = count;
-            MyRating = value;
-            RatingStatus = "已评分";
+            details.Rating = average;
+            details.RatingCount = count;
+            _myRating = stars;
+            OnPropertyChanged(nameof(MyRating));
+            OnPropertyChanged(nameof(MyRatingText));
+            RatingStatus = "评分已提交";
+            BuildMetadata(details);
             RaiseMetadata();
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is EhException or HttpRequestException)
+        catch (Exception ex) when (ex is EhException or HttpRequestException or OperationCanceledException)
         {
-            RatingStatus = "评分失败：" + ex.Message;
+            if (!_disposed && details == _details) RatingStatus = "评分失败：" + ex.Message;
         }
     }
 
@@ -795,8 +854,9 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
             return;
         }
 
-        string text = CommentText.Trim();
-        if (text.Length == 0)
+        if (!CanPostComment || _disposed) return;
+        string text = CommentText;
+        if (string.IsNullOrWhiteSpace(text))
         {
             CommentStatus = "评论内容不能为空";
             return;
@@ -810,18 +870,20 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
                 .PostCommentAsync(_details.Gid, _details.Token, text, _editingCommentId, _lifetime.Token, _details.Site)
                 .ConfigureAwait(true);
 
-            CommentStatus = result.Message;
+            if (_disposed) return;
             if (result.Success)
             {
-                CommentText = string.Empty;
-                ClearEdit();
-                await ReloadCommentsAsync().ConfigureAwait(true);
+                if (IsEditingComment) EndEdit();
+                else if (CommentText == text) CommentText = string.Empty;
+                CommentStatus = result.Message;
+                await LoadCommentsAsync();
             }
+            else CommentStatus = result.Message;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is EhException or HttpRequestException)
+        catch (Exception ex) when (ex is EhException or HttpRequestException or OperationCanceledException)
         {
-            CommentStatus = "发布失败：" + ex.Message;
+            CommentStatus = "无法确认提交结果，请先刷新核实：" + ex.Message;
         }
         finally
         {
@@ -830,9 +892,11 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     }
 
     [RelayCommand]
-    private async Task ReloadCommentsAsync()
+    private Task ReloadCommentsAsync() => CanRefreshComments ? LoadCommentsAsync() : Task.CompletedTask;
+
+    private async Task LoadCommentsAsync()
     {
-        if (_details is null) return;
+        if (_disposed || !ShowGalleryComments || _details is not { } details) return;
 
         LoadingComments = true;
         try
@@ -840,12 +904,15 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
             EhCommentList list = await _services.Online
                 .GetCommentsAsync(_details.Gid, _details.Token, _lifetime.Token, _details.Site)
                 .ConfigureAwait(true);
-            _details.HasMoreComments = list.HasMore;
-            RebuildComments(list.Comments);
-            OnPropertyChanged(nameof(HasMoreComments));
+            if (_disposed || _details != details) return;
+            details.CanPostComment = list.CanPost;
+            details.HasMoreComments = list.HasMore;
+            details.Comments.Clear();
+            details.Comments.AddRange(list.Comments);
+            RebuildComments(details.Comments);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is EhException or HttpRequestException)
+        catch (Exception ex) when (ex is EhException or HttpRequestException or OperationCanceledException)
         {
             CommentStatus = "评论加载失败：" + ex.Message;
         }
@@ -855,52 +922,82 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
         }
     }
 
-    /// <summary>Loads an editable comment into the box; save reuses the same command.</summary>
-    public void StartEditComment(CommentItemViewModel item)
+    public async Task StartEditCommentAsync(CommentItemViewModel item)
     {
-        if (!item.CanEdit) return;
-        _editingCommentId = item.Id;
-        CommentText = item.Text;
-        CommentStatus = "正在编辑评论，保存后立即生效";
-        OnPropertyChanged(nameof(IsEditingComment));
-        OnPropertyChanged(nameof(CommentSubmitText));
-    }
-
-    public void ClearEdit()
-    {
-        if (_editingCommentId is null) return;
-        _editingCommentId = null;
-        CommentText = string.Empty;
-        CommentStatus = string.Empty;
-        OnPropertyChanged(nameof(IsEditingComment));
-        OnPropertyChanged(nameof(CommentSubmitText));
-    }
-
-    [RelayCommand]
-    private void CancelEdit() => ClearEdit();
-
-    public async Task VoteCommentAsync(CommentItemViewModel item, int vote)
-    {
-        if (_details is null) return;
-        if (!CanInteract)
+        if (_disposed || _details is not { } details || !item.CanEdit || !CanRefreshComments || !Comments.Contains(item)) return;
+        if (IsEditingComment)
         {
-            CommentStatus = "投票需要登录";
+            CommentStatus = "请先保存或取消当前编辑";
             return;
         }
 
+        _fetchingOriginal = true;
+        NotifyCommentState();
+        CommentStatus = "正在获取评论原文…";
         try
         {
-            EhCommentActionResult result = await _services.Online
-                .VoteCommentAsync(_details, item.Id, vote, _lifetime.Token)
-                .ConfigureAwait(true);
-
-            CommentStatus = result.Message;
-            if (result.Success) item.ApplyScore(result.Score);
+            string original = await _services.Online.GetEditableCommentAsync(details, item.Id, _lifetime.Token);
+            if (_disposed || _details != details || !Comments.Contains(item)) return;
+            _draft = CommentText;
+            _editingCommentId = item.Id;
+            CommentText = original;
+            CommentStatus = "正在编辑评论，保存后立即生效";
+            OnPropertyChanged(nameof(IsEditingComment));
+            OnPropertyChanged(nameof(CommentSubmitText));
         }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is EhException or HttpRequestException)
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Exception ex) when (ex is EhException or HttpRequestException or OperationCanceledException)
+        {
+            CommentStatus = "获取原文失败，已保留草稿：" + ex.Message;
+        }
+        finally
+        {
+            _fetchingOriginal = false;
+            NotifyCommentState();
+        }
+    }
+
+    private void EndEdit()
+    {
+        _editingCommentId = null;
+        CommentText = _draft;
+        _draft = string.Empty;
+        OnPropertyChanged(nameof(IsEditingComment));
+        OnPropertyChanged(nameof(CommentSubmitText));
+        NotifyCommentState();
+    }
+
+    [RelayCommand]
+    private void CancelEdit()
+    {
+        if (!IsEditingComment || !CommentBoxEnabled) return;
+        EndEdit();
+        CommentStatus = string.Empty;
+    }
+
+    public async Task VoteCommentAsync(CommentItemViewModel item, int vote)
+    {
+        if (_disposed || _details is null || !CanRefreshComments || !Comments.Contains(item) ||
+            !(vote == 1 ? item.CanVoteUp : vote == -1 && item.CanVoteDown)) return;
+        _voting = true;
+        NotifyCommentState();
+        try
+        {
+            // 站点通过再次提交同一方向撤票，以返回的 comment_vote 为准。
+            EhCommentActionResult result = await _services.Online.VoteCommentAsync(_details, item.Id, vote, _lifetime.Token);
+            if (_disposed || !Comments.Contains(item)) return;
+            CommentStatus = result.Message;
+            if (result.Success) item.ApplyVote(result);
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (Exception ex) when (ex is EhException or HttpRequestException or OperationCanceledException)
         {
             CommentStatus = "投票失败：" + ex.Message;
+        }
+        finally
+        {
+            _voting = false;
+            NotifyCommentState();
         }
     }
 
@@ -922,7 +1019,9 @@ public sealed partial class OnlineGalleryViewModel : ObservableObject, IDisposab
     public void Dispose()
     {
         _disposed = true;
+        CancelPreviewLoad();
         _host.LocalStateChanged -= OnWorkStateChanged;
+        _services.GalleryPreferencesChanged -= OnGalleryPreferencesChanged;
         _services.Downloads.Changed -= OnWorkStateChanged;
         _lifetime.Cancel();
     }

@@ -7,8 +7,8 @@
   <DataTemplate x:Key="OnlineGalleryCard" x:DataType="vm:OnlineGalleryItemViewModel">
     <Button Classes="gallery-card" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding TooltipText}">
       <Button.ContextMenu>
-        <ContextMenu>
-          <MenuItem Header="在线阅读" Command="{Binding OpenCommand}" />
+        <ContextMenu IsEnabled="{Binding !Selecting}">
+          <MenuItem Header="在线阅读" Command="{Binding ReadOnlineCommand}" />
           <MenuItem Header="下载" Command="{Binding DownloadCommand}" />
           <MenuItem Header="在浏览器中打开" Command="{Binding OpenInBrowserCommand}" />
           <Separator />
@@ -29,12 +29,17 @@
             <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
                     Background="#CC3A1D24" CornerRadius="6" Padding="7,2"
                     IsVisible="{Binding IsFavorite}">
-              <TextBlock Text="♥" FontSize="11" Foreground="#FF8092" />
+              <TextBlock Text="{Binding FavoriteBadge}" FontSize="11" Foreground="#FF8092" />
             </Border>
 
 
             <Border Classes="language-badge" IsVisible="{Binding HasLanguage}">
               <TextBlock Classes="language-badge-text" Text="{Binding LanguageText}" />
+            </Border>
+            <Border IsVisible="{Binding Selecting}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8"
+                    Padding="6,2" CornerRadius="6" Background="{DynamicResource AppBgBrush}" IsHitTestVisible="False">
+              <CheckBox IsChecked="{Binding SelectedForBatch, Mode=OneWay}" Focusable="False"
+                        AutomationProperties.Name="批量选择" MinHeight="24" MinWidth="24" />
             </Border>
           </Grid>
         </Border>

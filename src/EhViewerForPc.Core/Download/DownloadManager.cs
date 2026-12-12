@@ -356,26 +356,7 @@ public sealed partial class DownloadManager : IDisposable
             }
             else
             {
-                task = new DownloadTask
-                {
-                    Gid = details.Gid,
-                    Token = details.Token,
-                    Site = details.Site,
-                    Title = details.DisplayTitle,
-                    Category = details.Category,
-                    ThumbUrl = details.ThumbUrl,
-                    Label = (label ?? _settings.Download.DefaultLabel).Trim(),
-                    Quality = quality ?? _settings.ImageQuality,
-                    ResampledWidth = _settings.ResampledWidth,
-                    PageCount = details.Pages,
-                    NeedsGalleryDetails = needsGalleryDetails,
-                    State = DownloadState.Pending,
-                    Message = "等待中",
-                };
-
-                task.DestinationRoot = RootPath;
-                task.FolderPath = BuildFolderPath(task, RootPath);
-                if (IsLocalCopyDeleting(task.FolderPath)) throw new IOException("该副本正在删除，无法加入下载。");
+                task = CreatePendingTask(details, label, quality, needsGalleryDetails);
                 _tasks.Insert(0, task);
                 changed = true;
             }
@@ -386,6 +367,30 @@ public sealed partial class DownloadManager : IDisposable
         if (changed) RaiseChanged();
         RaiseTask(task);
         if (startImmediately) SchedulePump();
+        return task;
+    }
+
+    private DownloadTask CreatePendingTask(EhGalleryDetails details, string? label, ImageQuality? quality, bool needsGalleryDetails)
+    {
+        var task = new DownloadTask
+        {
+            Gid = details.Gid,
+            Token = details.Token,
+            Site = details.Site,
+            Title = details.DisplayTitle,
+            Category = details.Category,
+            ThumbUrl = details.ThumbUrl,
+            Label = (label ?? _settings.Download.DefaultLabel).Trim(),
+            Quality = quality ?? _settings.ImageQuality,
+            ResampledWidth = _settings.ResampledWidth,
+            PageCount = details.Pages,
+            NeedsGalleryDetails = needsGalleryDetails,
+            State = DownloadState.Pending,
+            Message = "等待中",
+        };
+        task.DestinationRoot = RootPath;
+        task.FolderPath = BuildFolderPath(task, RootPath);
+        if (IsLocalCopyDeleting(task.FolderPath)) throw new IOException("该副本正在删除，无法加入下载。");
         return task;
     }
 
