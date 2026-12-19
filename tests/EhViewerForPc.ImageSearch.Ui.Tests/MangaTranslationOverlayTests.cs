@@ -11,6 +11,110 @@ namespace EhViewerForPc.ImageSearch.Ui.Tests;
 
 public sealed class MangaTranslationOverlayTests
 {
+    [AvaloniaFact]
+    public void SharedPaperKeepsBothColumnsBeforeBorrowingExtraHeight()
+    {
+        static MangaTranslationOverlayRegion Column(int y, int top)
+        {
+            var source = new Rect(120, y, 16, 100);
+            return new MangaTranslationOverlayRegion(source, "春夏秋冬天")
+            {
+                SafeTextBounds = new Rect(116, top, 24, 122),
+                SourceMasks = [new(source, Box(120, y, 16, 100))],
+            };
+        }
+
+        var overlay = new MangaTranslationOverlay(480, 420, [Column(100, 98), Column(220, 200)]);
+        using var page = Render(overlay, new Rect(0, 0, 240, 210),
+            [new Rect(60, 50, 8, 50), new Rect(60, 110, 8, 50)], new Rect(58, 49, 12, 112));
+        foreach (int top in new[] { 49, 105 })
+        {
+            Assert.Equal(SKColors.Navy, page.GetPixel(55, top + 26));
+            for (int row = 0; row < 5; row++)
+                Assert.True(CountCaptionInk(page, new PixelRect(58, top + 11 * row, 12, 11)) > 12);
+        }
+    }
+
+    [AvaloniaFact]
+    public void OnlyFittedHighContrastPaperCanUseTheLastReadableColumn()
+    {
+        var source = new Rect(120, 100, 16, 108);
+        var region = new MangaTranslationOverlayRegion(source, "春夏秋冬天")
+        {
+            SafeTextBounds = new Rect(116, 98, 24, 112),
+            SourceMasks = [new(source, Box(120, 100, 16, 108))],
+            PaperRgb = 0xf0e8d5,
+        };
+        var overlay = new MangaTranslationOverlay(480, 420, [region]);
+        var image = new Rect(0, 0, 240, 210);
+        var paper = new Rect(58, 49, 12, 56);
+        Rect[] masks = [new Rect(60, 50, 8, 54)];
+        using var full = Render(overlay, image, masks, paper);
+        for (int row = 0; row < 5; row++)
+            Assert.True(CountCaptionInk(full, new PixelRect(58, 49 + 11 * row, 12, 11)) > 12);
+        Assert.Equal(SKColors.Navy, full.GetPixel(55, 70));
+        Assert.Contains(new SKColor(240, 232, 213), full.Pixels);
+        // 同倍率裁切后必须重新排版，回到整页时也不能沿用上次外扩的标签。
+        using var cropped = Render(overlay, image, masks, paper, new Rect(0, 0, 220, 200));
+        Assert.True(CountCaptionInk(cropped, new PixelRect(34, 53, 23, 48)) > 5);
+        using var rounded = Render(overlay, new Rect(0, -5.68e-14, 240, 210), masks, paper, image);
+        Assert.Equal(SKColors.Navy, rounded.GetPixel(55, 70));
+        Assert.True(CountCaptionInk(rounded, new PixelRect(58, 49, 12, 11)) > 12);
+        using var panned = Render(overlay, new Rect(0, -0.25, 240, 210), masks, paper, image);
+        Assert.True(CountCaptionInk(panned, new PixelRect(34, 53, 23, 48)) > 5);
+        using var again = Render(overlay, image, masks, paper);
+        Assert.True(full.GetPixelSpan().SequenceEqual(again.GetPixelSpan()));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(0xf0e8d5, true)]
+    [InlineData(0xffffff, false)]
+    [InlineData(0xff0000, false)]
+    [InlineData(-1, false)]
+    public void OptionalPaperColorMustAgreeWithVerifiedBrightness(int? rgb, bool valid)
+    {
+        var region = new MangaTranslationRegion("source", "output", 10, 10, 20, 40)
+        {
+            Paper = new MangaOcrPaper(new(5, 5, 30, 50), 232) { Rgb = rgb },
+        };
+        Assert.Equal(valid, region.HasValidBubbleInterior(100, 100));
+    }
+
+    [Theory]
+    [InlineData("甲乙丙丁戊己庚", 2, 4, "戊甲\n己乙\n庚丙\n　丁")]
+    [InlineData("「明天，走吧！」", 2, 4, "走﹁\n吧明\n︕天\n﹂︐")]
+    [InlineData("明天见，回家", 2, 4, "回明\n家天\n　见\n　︐")]
+    [InlineData("甲乙……丙丁", 2, 3, null)]
+    [InlineData("上午10点", 2, 4, null)]
+    [InlineData("看DVD吧", 2, 4, null)]
+    [InlineData("好\n再会", 2, 4, null)]
+    public void ChineseColumnsReadFromRightToLeftAndKeepPunctuation(string text, int columns, int rows, string? expected)
+    {
+        Assert.Equal(expected, MangaTranslationOverlay.ArrangeColumns(text, columns, rows));
+    }
+
+    [AvaloniaFact]
+    public void TallBubbleFitsTwoReadableColumnsAtPageScale()
+    {
+        var source = new Rect(124, 110, 28, 80);
+        var paper = new Rect(112, 98, 52, 104);
+        var region = new MangaTranslationOverlayRegion(source, "甲乙丙丁戊己庚辛")
+        {
+            SafeTextBounds = paper,
+        };
+        var overlay = new MangaTranslationOverlay(480, 420, [region]);
+        var destination = new Rect(0, 0, 240, 210);
+        using var actual = Render(overlay, destination, [new Rect(62, 55, 14, 40)], new Rect(56, 49, 26, 52));
+        for (int row = 0; row < 4; row++)
+        {
+            Assert.True(CountInk(actual, new PixelRect(57, 51 + row * 12, 12, 12)) > 8);
+            Assert.True(CountInk(actual, new PixelRect(69, 51 + row * 12, 12, 12)) > 8);
+        }
+        Assert.Equal(SKColors.Pink, actual.GetPixel(56, 49));
+        Assert.Equal(SKColors.Navy, actual.GetPixel(84, 75));
+    }
+
     [AvaloniaTheory]
     [InlineData(798)]
     [InlineData(540)]

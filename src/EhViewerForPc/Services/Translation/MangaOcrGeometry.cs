@@ -348,8 +348,13 @@ internal static partial class MangaOcr
             token.ThrowIfCancellationRequested();
             MangaOcrRegion region = result[i];
             if (MeasureBubbleInterior(source, region, token) is { } interiors)
-                result[i] = region with { BubbleInterior = interiors.Wide, BalancedBubbleInterior = interiors.Balanced };
-            else if (MeasureOpenPaper(source, region) is { } paper)
+                result[i] = region with
+                {
+                    BubbleInterior = interiors.Wide,
+                    BalancedBubbleInterior = interiors.Balanced,
+                    Paper = interiors.Paper,
+                };
+            else if (MeasurePaper(source, region) is { } paper)
                 result[i] = region with { Paper = paper };
         }
 

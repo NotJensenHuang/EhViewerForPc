@@ -1,5 +1,12 @@
 # 变更记录
 
+## 2026-12-19 狭长气泡支持中文竖排，减少悬浮标签
+
+- `MangaTranslationOverlay.cs`、`MangaTranslationOverlay.Columns.cs` 比较横排与右起竖列，同泡按句长和高度分配留白，含阿拉伯数字或英文时保持横排。
+- `MangaOcrBubble.cs`、`MangaOcrGeometry.cs` 测量狭长气泡和连续浅底，区分零散压缩噪点与连续图线。
+- `MangaOcrContracts.cs`、`MangaTranslationService.cs`、`ReaderViewModel.Translation.cs` 传递并校验浅底颜色，供原字遮罩和标签使用。
+- `MangaTranslationOverlay.cs` 仅在缩小整页完整可见且浅底、遮罩和中文字符条件满足时允许 11 DIP 原位排版，标签保持 12 DIP。见[真实整页原位翻译复测](真实整页原位翻译复测-2026-12-19.md)。
+
 ## 2026-12-19 设置自动生效，改进中日对照翻译与原位排版
 
 - `SettingsPage.axaml`、`SettingsViewModel.Changes.cs`、`MainWindow.axaml.cs` 移除统一保存，开关和选项即时应用，文本与滑块合并提交，离页或关闭时处理待提交修改。

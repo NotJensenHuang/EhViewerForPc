@@ -19,6 +19,9 @@ internal sealed record MangaOcrLayoutBounds(int X, int Y, int Width, int Height)
 internal sealed record MangaOcrPaper(MangaOcrLayoutBounds Bounds, byte Gray)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Rgb { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MangaOcrLayoutBounds[]? Obstacles { get; init; }
 }
 

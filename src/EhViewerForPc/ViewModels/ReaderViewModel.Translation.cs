@@ -305,7 +305,8 @@ public sealed partial class ReaderViewModel
                         SafeTextBounds = safeTextBounds,
                         BalancedTextBounds = balancedBounds,
                         SourceMasks = sourceMasks,
-                        PaperGray = region.Paper?.Gray,
+                        PaperGray = region.BubbleInterior is null ? region.Paper?.Gray : null,
+                        PaperRgb = region.Paper?.Rgb,
                         PaperObstacles = region.Paper?.Obstacles,
                     });
                 }

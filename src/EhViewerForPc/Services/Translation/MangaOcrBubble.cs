@@ -9,20 +9,28 @@ internal static partial class MangaOcr
     private const byte Paper = 2;
     private const byte Exterior = 3;
 
-    private readonly record struct BubbleInteriors(MangaOcrLayoutBounds Wide, MangaOcrLayoutBounds? Balanced);
+    private readonly record struct BubbleInteriors(MangaOcrLayoutBounds Wide, MangaOcrLayoutBounds? Balanced,
+        MangaOcrPaper? Paper);
+
+    private static float Spread(Bgr p) =>
+        Math.Max(p.B, Math.Max(p.G, p.R)) - Math.Min(p.B, Math.Min(p.G, p.R));
 
     // 旁白和页脚的纸底可能连到页边。它只提供排版余量，不能作为闭合气泡参与识别、分组或语言判断。
-    private static MangaOcrPaper? MeasureOpenPaper(ImagePixels image, MangaOcrRegion region)
+    private static MangaOcrPaper? MeasurePaper(ImagePixels image, MangaOcrRegion region, bool closed = false)
     {
         int thickness = Math.Min(region.Width, region.Height);
         if (thickness < 3 || (long)region.Width * region.Height > MaximumBubbleSearchPixels) return null;
-        // 先用至多 32×32 个原框采样找浅灰主色。允许黑色文字，拒绝彩色或多种浅色混杂的底图。
+        // 至多 32×32 个采样确定亮度众数，再取该亮度的平均色，避免把字迹和抗锯齿边缘混入底色。
         Span<int> shades = stackalloc int[256 - BubblePaperBrightness];
         shades.Clear();
+        Span<(int R, int G, int B)> colors = stackalloc (int, int, int)[shades.Length];
+        colors.Clear();
         int stepX = (region.Width + 31) / 32;
         int stepY = (region.Height + 31) / 32;
         int samples = 0;
         int light = 0;
+        int dark = 0;
+        bool tinted = false;
         int peak = 0;
         int left = region.X, right = left + region.Width;
         int top = region.Y, bottom = top + region.Height;
@@ -32,10 +40,16 @@ internal static partial class MangaOcr
             {
                 samples++;
                 Bgr pixel = image.Get(x, y);
-                if (!IsNeutral(pixel)) return null;
+                float saturation = Spread(pixel);
+                if (saturation > 88) return null;
+                if (saturation > 10) tinted = true;
+                if (pixel.Gray < 150) dark++;
                 int shade = pixel.Gray - BubblePaperBrightness;
                 if (shade < 0) continue;
                 light++;
+                colors[shade].R += (int)pixel.R;
+                colors[shade].G += (int)pixel.G;
+                colors[shade].B += (int)pixel.B;
                 if (++shades[shade] > shades[peak]) peak = shade;
             }
         }
@@ -45,11 +59,41 @@ internal static partial class MangaOcr
             uniform += shades[i];
         if (uniform < light * 0.72) return null;
         byte gray = (byte)(BubblePaperBrightness + peak);
+        var tone = new Bgr(gray, gray, gray);
+        int? rgb = null;
+        if (tinted)
+        {
+            int count = shades[peak];
+            int r = (colors[peak].R + count / 2) / count;
+            int g = (colors[peak].G + count / 2) / count;
+            int b = (colors[peak].B + count / 2) / count;
+            tone = new Bgr(b, g, r);
+            // 彩色页要求有深色字迹和稳定的低饱和主色，不能仅凭亮度在肤色或渐变上外扩。
+            if (Spread(tone) is <= 10 or > 36 || dark < samples * 0.02) return null;
+            int flat = 0;
+            for (int y = top + stepY / 2; y < bottom; y += stepY)
+            for (int x = left + stepX / 2; x < right; x += stepX)
+            {
+                Bgr p = image.Get(x, y);
+                if (Math.Abs(p.R - r) <= 5 && Math.Abs(p.G - g) <= 5 && Math.Abs(p.B - b) <= 5) flat++;
+            }
+            if (flat < light * 0.35) return null;
+            rgb = (r << 16) | (g << 8) | b;
+        }
+        // 已有闭合泡时只匹配颜色，不用边缘采样推翻闭合泡的内接范围。
+        if (closed)
+        {
+            if (gray == 255 && rgb is null) return null;
+            return new MangaOcrPaper(new(left, top, region.Width, region.Height), gray)
+            {
+                Rgb = rgb ?? (gray * 0x010101),
+            };
+        }
 
-        // 逐边检查每个新像素，遇到图线、彩色像素或下一排小字即停止。每区最多检查 32768 个外缘像素。
-        const int maximum = 48;
-        int limit = Math.Min(Math.Min(thickness, maximum),
-            32_768 / (2 * (region.Width + region.Height + 2 * maximum)));
+        // 小字周围常有两字宽的留白。逐像素确认对侧也有同样余量，单边空白最多借半字。
+        // 最多扫描 65536 个外缘像素，包括第二个方向需要补查的四个角。
+        int maximum = Math.Min(thickness * 2, 96);
+        int limit = Math.Min(maximum, 65_536 / (2 * (region.Width + region.Height + 2 * maximum)));
         List<MangaOcrLayoutBounds>? obstacles = null;
         bool horizontal = region.Width >= region.Height;
         if (horizontal)
@@ -64,11 +108,9 @@ internal static partial class MangaOcr
         }
         return new MangaOcrPaper(new MangaOcrLayoutBounds(left, top, right - left, bottom - top), gray)
         {
+            Rgb = rgb,
             Obstacles = obstacles?.ToArray(),
         };
-
-        static bool IsNeutral(Bgr p) =>
-            Math.Max(p.B, Math.Max(p.G, p.R)) - Math.Min(p.B, Math.Min(p.G, p.R)) <= 10;
 
         void Expand(ImagePixels image, ref int begin, ref int end, int from, int to,
             bool row, byte gray, int limit)
@@ -80,7 +122,7 @@ internal static partial class MangaOcr
             while (after < limit && end + after < extent &&
                 Clear(image, end + after, from, to, row, gray)) after++;
             // 页边单侧空白不能把标题推到上一格插画或下一段说明。
-            int cap = Math.Min(before, after) + limit / 3;
+            int cap = Math.Min(before, after) + Math.Min(thickness, 32) / 2;
             begin -= Math.Min(cap, before);
             end += Math.Min(cap, after);
         }
@@ -88,14 +130,17 @@ internal static partial class MangaOcr
         bool Clear(ImagePixels image, int offset, int from, int to, bool row, byte gray)
         {
             int deviation = 0;
+            int faint = 0;
             bool clear = true;
             int run = 0, longest = 0, first = from;
             for (int i = from; i < to; i++)
             {
                 Bgr p = row ? image.Get(i, offset) : image.Get(offset, i);
                 int delta = Math.Abs(p.Gray - gray);
-                bool colored = !IsNeutral(p);
-                if (colored || delta > 14) clear = false;
+                bool colored = Spread(new Bgr(p.B - tone.B, p.G - tone.G, p.R - tone.R)) > 10;
+                // JPEG 字缘常有离散的浅灰噪点。连续四点、深色、彩色或整行波动大仍停止。
+                faint = delta > 14 ? faint + 1 : 0;
+                if (colored || delta > 28 || faint >= 4) clear = false;
                 if (colored || delta >= 64)
                 {
                     if (++run > longest)
@@ -177,7 +222,7 @@ internal static partial class MangaOcr
                 if (!FillClosedPaper(image, window, seedX, seedY, 1, visited, token)) continue;
                 if (!HasPaperCoverage(visited, window, dialogue)) return null;
                 MarkPaperExterior(visited, window, token);
-                return FindInteriorRectangle(visited, window, dialogue, x, y, token);
+                return FindInteriorRectangle(image, visited, window, dialogue, x, y, token);
             }
             finally { ArrayPool<byte>.Shared.Return(visited); }
         }
@@ -325,7 +370,7 @@ internal static partial class MangaOcr
         finally { ArrayPool<int>.Shared.Return(pending); }
     }
 
-    private static BubbleInteriors? FindInteriorRectangle(byte[] visited, Bounds window, MangaOcrRegion dialogue,
+    private static BubbleInteriors? FindInteriorRectangle(ImagePixels image, byte[] visited, Bounds window, MangaOcrRegion dialogue,
         int centerX, int centerY, CancellationToken token)
     {
         int width = window.Width;
@@ -337,6 +382,11 @@ internal static partial class MangaOcr
             Bounds best = default;
             Bounds balanced = default;
             long balancedScore = 0;
+            Bounds largest = default;
+            Bounds tall = default;
+            MangaOcrPaper? paper = MeasurePaper(image, dialogue, closed: true);
+            int rgb = paper?.Rgb ?? 0xffffff;
+            var tone = new Bgr(rgb & 255, (rgb >> 8) & 255, rgb >> 16);
             long bestScore = (long)dialogue.Width * dialogue.Width * dialogue.Height;
             int minimumArea = dialogue.Width * dialogue.Height * 85 / 100;
             int inkLeft = dialogue.X - window.X;
@@ -355,7 +405,18 @@ internal static partial class MangaOcr
                         // 只允许原字范围内、与气泡外部不连通的笔画空洞。
                         bool ink = mayContainInk && column >= inkLeft && column < inkRight &&
                             pixels[column] != Exterior;
-                        runs[column] = pixels[column] == Paper || ink ? runs[column] + 1 : 0;
+                        bool clear = pixels[column] == Paper;
+                        if (clear && !ink)
+                        {
+                            // 亮彩线也会被连通域归为纸底。排版前排除，这里不改变 OCR 的分组依据。
+                            Bgr pixel = image.Get(window.X + column, y);
+                            // 框外第一像素可能是原字的浅色抗锯齿边沿，仍须满足连通纸底和色相要求。
+                            bool fringe = column >= inkLeft - 1 && column <= inkRight &&
+                                y >= dialogue.Y - 1 && y <= dialogue.Y + dialogue.Height;
+                            clear = Spread(new Bgr(pixel.B - tone.B, pixel.G - tone.G, pixel.R - tone.R)) <= 18 &&
+                                (fringe || Math.Abs(pixel.Gray - (paper?.Gray ?? 255)) <= 32);
+                        }
+                        runs[column] = clear || ink ? runs[column] + 1 : 0;
                     }
 
                     int height = column == width ? 0 : runs[column];
@@ -363,11 +424,11 @@ internal static partial class MangaOcr
                     {
                         int runHeight = runs[stack[--stackCount]];
                         int left = stackCount == 0 ? 0 : stack[stackCount - 1] + 1;
-                        // 在气泡边缘保留两像素间距。
-                        int x0 = window.X + left + 2;
-                        int y0 = y - runHeight + 3;
-                        int w = column - left - 4;
-                        int h = runHeight - 4;
+                        // 排版时还会复核实际墨迹。保留一圈完整纸底，窄竖泡也能利用第二列。
+                        int x0 = window.X + left + 1;
+                        int y0 = y - runHeight + 2;
+                        int w = column - left - 2;
+                        int h = runHeight - 2;
                         if (w < 3 || h < 3 || w * h < minimumArea ||
                             centerX < x0 || centerX >= x0 + w || centerY < y0 || centerY >= y0 + h)
                             continue;
@@ -377,6 +438,10 @@ internal static partial class MangaOcr
                             bestScore = score;
                             best = new Bounds(x0, y0, w, h);
                         }
+                        if (w * h > largest.Width * largest.Height)
+                            largest = new Bounds(x0, y0, w, h);
+                        if (w >= dialogue.Width && (h > tall.Height || (h == tall.Height && w > tall.Width)))
+                            tall = new Bounds(x0, y0, w, h);
                         // 宽版便于横排。保留短边也够长的安全候选，以便实际译文决定换行。
                         long compactness = (long)w * h * Math.Min(w, h);
                         if (compactness > balancedScore)
@@ -388,9 +453,22 @@ internal static partial class MangaOcr
                     if (column < width) stack[stackCount++] = column;
                 }
             }
-            if (best.Width == 0) return null;
+            // 狭长气泡的横排候选可能只有半个泡高，近方形候选甚至与之重合。
+            // 优先保留明显更大的内接矩形，让显示端在横排和竖列之间择优。
+            if (best.Width == 0)
+            {
+                if (largest.Width * largest.Height <= dialogue.Width * dialogue.Height) return null;
+                best = largest;
+            }
+            if (largest != best && (balanced == best ||
+                largest.Width * largest.Height > balanced.Width * balanced.Height * 1.08))
+                balanced = largest;
+            if (dialogue.Height >= dialogue.Width * 2 && tall.Height > balanced.Height * 1.08 &&
+                tall.Width * tall.Height >= largest.Width * largest.Height * 0.5)
+                balanced = tall;
             return new BubbleInteriors(new(best.X, best.Y, best.Width, best.Height),
-                balanced.Width == 0 || best == balanced ? null : new(balanced.X, balanced.Y, balanced.Width, balanced.Height));
+                balanced.Width == 0 || best == balanced ? null : new(balanced.X, balanced.Y, balanced.Width, balanced.Height),
+                paper);
         }
         finally
         {

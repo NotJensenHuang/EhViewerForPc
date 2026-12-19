@@ -523,9 +523,20 @@ internal sealed record MangaTranslationRegion(string SourceText, string Translat
         IsValidInterior(BubbleInterior, imageWidth, imageHeight) &&
         IsValidInterior(BalancedBubbleInterior, imageWidth, imageHeight) &&
         (Paper is null || (Paper is { Gray: >= 195, Bounds: { } paper } &&
+            ValidPaperColor(Paper) &&
             IsValidInterior(paper, imageWidth, imageHeight) &&
             paper.X <= X && paper.Y <= Y && paper.X + paper.Width >= X + Width &&
             paper.Y + paper.Height >= Y + Height && ValidPaperObstacles(Paper.Obstacles, imageWidth, imageHeight)));
+
+    private static bool ValidPaperColor(MangaOcrPaper paper)
+    {
+        if (paper.Rgb is not int rgb) return true;
+        if (rgb is < 0 or > 0xffffff) return false;
+        int red = rgb >> 16, green = (rgb >> 8) & 255, blue = rgb & 255;
+        int gray = (299 * red + 587 * green + 114 * blue + 500) / 1000;
+        return Math.Abs(gray - paper.Gray) <= 1 &&
+            Math.Max(red, Math.Max(green, blue)) - Math.Min(red, Math.Min(green, blue)) <= 36;
+    }
 
     private static bool ValidPaperObstacles(MangaOcrLayoutBounds[]? obstacles, int imageWidth, int imageHeight)
     {

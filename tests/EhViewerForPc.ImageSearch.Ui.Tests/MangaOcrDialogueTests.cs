@@ -4,6 +4,70 @@ namespace EhViewerForPc.ImageSearch.Ui.Tests;
 
 public sealed class MangaOcrDialogueTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TintedPaperRequiresAFlatLightBackgroundAndStopsAtColoredArtwork(bool closed)
+    {
+        const int width = 150, height = 120;
+        byte[] pixels = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            bool border = closed && (x is < 14 or >= 136 || y is < 10 or >= 110);
+            bool text = x is >= 64 and < 84 && y is >= 40 and < 80 && y % 5 == 0;
+            int offset = (y * width + x) * 4;
+            pixels[offset + 3] = 255;
+            if (border || text) continue;
+            pixels[offset] = 213;
+            pixels[offset + 1] = 232;
+            pixels[offset + 2] = x == 102 ? (byte)193 : (byte)240;
+        }
+
+        var area = new MangaOcrRegion(64, 40, 20, 40, "明日");
+        MangaOcrRegion Measure() => Assert.Single(MangaOcr.ArrangeDialogue([area], pixels, width,
+            height, width * 4, TestContext.Current.CancellationToken));
+        var result = Measure();
+        var paper = Assert.IsType<MangaOcrPaper>(result.Paper);
+        Assert.Equal(0xf0e8d5, paper.Rgb);
+        Assert.Equal(closed, result.BubbleInterior is not null);
+        if (closed)
+        {
+            var inner = Assert.IsType<MangaOcrLayoutBounds>(result.BubbleInterior);
+            Assert.True(inner.X + inner.Width < 102);
+        }
+        else
+        {
+            Assert.Equal(102, paper.Bounds.X + paper.Bounds.Width);
+            Assert.Single(paper.Obstacles!);
+        }
+        for (int y = 40; y < 80; y++)
+        for (int x = 64; x < 84; x++)
+        {
+            if (y % 5 == 0) continue;
+            int offset = (y * width + x) * 4;
+            for (int channel = 0; channel < 3; channel++)
+                pixels[offset + channel] -= (byte)((x - 64) * 2);
+        }
+        Assert.Null(Measure().Paper);
+    }
+
+    [Fact]
+    public void SmallJpegFringesDoNotFenceOffPaperButFaintContinuousRulesDo()
+    {
+        const int width = 320, height = 144;
+        byte[] pixels = new byte[width * height * 4];
+        pixels.AsSpan().Fill(255);
+        for (int x = 63; x < 250; x += 31)
+            pixels.AsSpan((58 * width + x) * 4, 3).Fill(232);
+        for (int x = 68; x < 76; x++)
+            pixels.AsSpan((48 * width + x) * 4, 3).Fill(238);
+        var area = new MangaOcrRegion(60, 59, 200, 18, "今日の話");
+        var result = Assert.Single(MangaOcr.ArrangeDialogue([area], pixels, width, height, width * 4,
+            TestContext.Current.CancellationToken));
+        Assert.Equal(49, Assert.IsType<MangaOcrPaper>(result.Paper).Bounds.Y);
+    }
+
     [Fact]
     public void OpenPaperStopsAtFaintRulesAndColorAndRejectsAColoredSource()
     {
