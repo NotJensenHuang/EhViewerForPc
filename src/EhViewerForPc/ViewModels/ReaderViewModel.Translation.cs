@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using EhViewerForPc.Controls;
+using EhViewerForPc.Core.Models;
 using EhViewerForPc.Services;
 
 namespace EhViewerForPc.ViewModels;
@@ -15,6 +16,10 @@ public sealed partial class ReaderViewModel
     private CancellationTokenSource? _translationJob;
     private ReaderTranslationImage? _attemptedTranslationImage;
     private bool _automaticTranslationJob;
+    private bool _usedAutomaticFilter;
+    private int? _lastSkippedPage;
+    private bool _hasSkippedTranslation;
+    private bool _allTranslationsSkipped;
     private bool _automaticTranslationStatus;
     private bool _isTranslationOpen;
     private bool _isTranslationRunning;
@@ -40,6 +45,7 @@ public sealed partial class ReaderViewModel
     internal bool CanScheduleAutoTranslation => AutoTranslateReaderPages && _hasTranslationModel();
 
     public string AutomaticTranslationStatus => !_automaticTranslationStatus ? "" :
+        _allTranslationsSkipped ? "已跳过，可手动翻译。" :
         HasTranslationGpuFallback ? (_translationExecutionFromCache ? "复用曾切换到 CPU 的翻译，可查看执行详情。" :
             "有模型切换到 CPU，可查看执行详情。") :
         HasTranslationText ? "" : TranslationStatus;
@@ -129,7 +135,7 @@ public sealed partial class ReaderViewModel
 
     internal Task TranslateCurrentPageAsync(ReaderTranslationImage? image)
     {
-        if (image is { } current && _attemptedTranslationImage == current && HasTranslationResult)
+        if (image is { } current && _attemptedTranslationImage == current && HasTranslationResult && !_hasSkippedTranslation)
         {
             OpenTranslationText();
             return Task.CompletedTask;
@@ -164,13 +170,20 @@ public sealed partial class ReaderViewModel
         return TranslatePageAsync(image, currentImage);
     }
 
+    internal static bool HasNonJapaneseHint(string? language) =>
+        !string.IsNullOrWhiteSpace(language) && !language.Equals("Japanese", StringComparison.OrdinalIgnoreCase) &&
+        GalleryTags.KnownLanguages.Contains(language, StringComparer.OrdinalIgnoreCase);
+
     private async Task TranslatePageAsync(ReaderTranslationImage? image, Func<ReaderTranslationImage?>? currentImage, string? scene = null,
         bool retryGpu = false)
     {
         if (!CanTranslateCurrentPage) return;
 
-        if (!retryGpu)
+        bool keepPrevious = retryGpu || (_hasSkippedTranslation && image == _attemptedTranslationImage);
+        if (!keepPrevious)
         {
+            _hasSkippedTranslation = false;
+            _allTranslationsSkipped = false;
             ResetTranslationOverlay();
             TranslationText = "";
             UpdateTranslationExecution(null);
@@ -199,7 +212,13 @@ public sealed partial class ReaderViewModel
         TranslationStatus = retryGpu ? "正在重试 GPU…" : "正在本机识别并翻译…";
         try
         {
-            var context = new MangaTranslationPageContext(_translationReader, CurrentPageNumber, scene);
+            // GPU 重试由读者主动发起，但只切换设备，保留上次成功请求的语言判定。
+            bool filter = retryGpu ? _usedAutomaticFilter : automatic;
+            var context = new MangaTranslationPageContext(_translationReader, CurrentPageNumber, scene, filter)
+            {
+                DeferPreparation = filter && (HasNonJapaneseHint(_source.LanguageHint) ||
+                    _lastSkippedPage == CurrentPageNumber - 1 || _lastSkippedPage == CurrentPageNumber),
+            };
             MangaTranslationResponse result = await _translatePage(image.Value, context, job.Token, retryGpu);
             if (_translationJob != job) return;
             if (job.IsCancellationRequested)
@@ -214,10 +233,15 @@ public sealed partial class ReaderViewModel
                 return;
             }
 
-            if (retryGpu) ResetTranslationOverlay();
+            if (keepPrevious) ResetTranslationOverlay();
+            _usedAutomaticFilter = context.Automatic;
+            _hasSkippedTranslation = Array.Exists(result.Regions, static region => region.SkippedByLanguage);
             _usedTranslationScene = scene is not null;
             UpdateTranslationExecution(result);
             int reviewCount = result.OcrObservations.Count(static observation => observation.RequiresReview);
+            _allTranslationsSkipped = reviewCount == 0 && _hasSkippedTranslation &&
+                Array.TrueForAll(result.Regions, static region => region.SkippedByLanguage);
+            _lastSkippedPage = _allTranslationsSkipped ? CurrentPageNumber : null;
             int skippedEffects = result.OcrObservations.Count(static observation => observation.IsOutsideBubbleSoundEffect);
             if (result.Regions.Length == 0 && reviewCount == 0 && skippedEffects == 0)
             {
@@ -242,6 +266,8 @@ public sealed partial class ReaderViewModel
                 {
                     text.Append(region.Review switch
                     {
+                        MangaTranslationRegionReview.AlreadyChinese => "疑似中文，已跳过自动翻译。",
+                        MangaTranslationRegionReview.NonJapanese => "未发现日语文字，已跳过自动翻译。",
                         MangaTranslationRegionReview.Unchanged => "译文与原文相同",
                         MangaTranslationRegionReview.SourceLanguageResidue => "输出疑似仍为日语，待复核",
                         MangaTranslationRegionReview.SymbolOnly => "输出只有标点或符号，待复核",
@@ -270,7 +296,7 @@ public sealed partial class ReaderViewModel
                     }
 
                     Rect? safeTextBounds = GetOverlaySpace(result, region, coveredObservations, coveredDetections,
-                        out Rect? balancedBounds, out Rect[]? sourceMasks);
+                        out Rect? balancedBounds, out var sourceMasks);
                     overlays.Add(new MangaTranslationOverlayRegion(sourceBounds, region.TranslatedText)
                     {
                         SafeTextBounds = safeTextBounds,
@@ -328,6 +354,8 @@ public sealed partial class ReaderViewModel
                     ? $"有 {reviewCount} 个识别区块待核对。"
                     : skippedEffects > 0 && result.Regions.Length == 0
                     ? $"本页 {skippedEffects} 个泡外音效已跳过翻译。"
+                    : _allTranslationsSkipped
+                    ? "本页未发现需要翻译的日语，可手动翻译本页。"
                     : panelOnlyBounds.Count > 0
                     ? $"已翻译 {translatedCount} 个区块，为避免遮挡画面，仅在双语文本显示。"
                     : translatedCount > 0
@@ -412,6 +440,7 @@ public sealed partial class ReaderViewModel
     private void ResetTranslationPreferences()
     {
         if (_disposed) return;
+        _lastSkippedPage = null;
         CloseTranslation();
         OnPropertyChanged(nameof(SupportsTranslationScene));
         OnPropertyChanged(nameof(CanRetryWithTranslationScene));
@@ -453,6 +482,9 @@ public sealed partial class ReaderViewModel
         _translationJob = null;
         _automaticTranslationJob = false;
         _attemptedTranslationImage = null;
+        _usedAutomaticFilter = false;
+        _hasSkippedTranslation = false;
+        _allTranslationsSkipped = false;
         job?.Cancel();
         IsTranslationRunning = false;
         SetAutomaticTranslationStatus(false);
@@ -491,7 +523,7 @@ public sealed partial class ReaderViewModel
                 string model = stage.Stage switch
                 {
                     MangaInferenceStage.Detection => "检测 · PP-OCRv6 Manga",
-                    MangaInferenceStage.Recognition => "识别 · PaddleOCR-VL 1.8",
+                    MangaInferenceStage.Recognition => $"识别 · {result.Recognition.Name}",
                     MangaInferenceStage.Bubble => "气泡分组 · BubblePop",
                     MangaInferenceStage.Translation when isJmanga => "翻译 · JMangaTranslator-Fast",
                     MangaInferenceStage.Translation when result.ModelId == MangaTranslationModelOption.HyMangaId => "翻译 · Hy-MT2 漫画日中微调",
@@ -541,13 +573,14 @@ public sealed partial class ReaderViewModel
     }
 
     internal static Rect? GetOverlaySpace(MangaTranslationResponse page, MangaTranslationRegion region,
-        HashSet<int> coveredObservations, HashSet<int> coveredDetections, out Rect? balanced, out Rect[]? sourceMasks)
+        HashSet<int> coveredObservations, HashSet<int> coveredDetections, out Rect? balanced,
+        out MangaTranslationMask[]? sourceMasks)
     {
         sourceMasks = null;
         balanced = null;
         if (region.SourceRegionIds.Length == 0) return null;
         var source = new Rect(region.X, region.Y, region.Width, region.Height);
-        var masks = new Rect[region.SourceRegionIds.Length];
+        var masks = new MangaTranslationMask[region.SourceRegionIds.Length];
         var ownedDetections = new HashSet<int>();
 
         for (int i = 0; i < region.SourceRegionIds.Length; i++)
@@ -555,10 +588,12 @@ public sealed partial class ReaderViewModel
             int id = region.SourceRegionIds[i];
             if (id < 1 || id > page.OcrObservations.Length) return null;
             MangaOcrObservation observation = page.OcrObservations[id - 1];
-            masks[i] = BoundsOf(observation.Polygon);
+            masks[i] = new MangaTranslationMask(BoundsOf(observation.Polygon), observation.Polygon);
             ownedDetections.UnionWith(observation.OriginalDetectionIds);
         }
 
+        // 气泡只决定文字能扩排到哪里。没有气泡或避让失败时仍应逐框遮字，保留列间原画。
+        sourceMasks = masks;
         coveredObservations.UnionWith(region.SourceRegionIds);
         Rect? area = GetBounds(region.BubbleInterior);
         balanced = GetBounds(region.BalancedBubbleInterior);
@@ -568,7 +603,7 @@ public sealed partial class ReaderViewModel
             if (region.SourceRegionIds.Contains(observation.Id)) continue;
             Rect polygon = BoundsOf(observation.Polygon);
             // 已被本区原字罩住的重复低置信框仍在双语面板可查，但不应阻断排版。
-            if (observation.RequiresReview && Array.Exists(masks, mask => mask.Contains(polygon)))
+            if (observation.RequiresReview && CoveredByMask(masks, polygon))
             {
                 coveredObservations.Add(observation.Id);
                 foreach (int id in observation.OriginalDetectionIds)
@@ -577,7 +612,7 @@ public sealed partial class ReaderViewModel
                     if (id < 1 || id > page.RawDetections.Length) continue;
                     MangaOcrDetection raw = page.RawDetections[id - 1];
                     Rect rawBounds = BoundsOf(raw.Polygon);
-                    if (raw.Id == id && Array.Exists(masks, mask => mask.Contains(rawBounds)))
+                    if (raw.Id == id && CoveredByMask(masks, rawBounds))
                         ownedDetections.Add(id);
                 }
                 continue;
@@ -597,8 +632,14 @@ public sealed partial class ReaderViewModel
             if (area is null && balanced is null) return null;
         }
 
-        sourceMasks = masks;
         return area;
+
+        static bool CoveredByMask(MangaTranslationMask[] masks, Rect bounds)
+        {
+            foreach (MangaTranslationMask mask in masks)
+                if (mask.Contains(bounds)) return true;
+            return false;
+        }
 
         static Rect? GetBounds(MangaOcrLayoutBounds? bounds) =>
             bounds is { } value ? new Rect(value.X, value.Y, value.Width, value.Height) : null;
@@ -646,9 +687,19 @@ public sealed partial class ReaderViewModel
         return hasSmallerText;
     }
 
-    private static Rect BoundsOf(MangaOcrPoint[] polygon) =>
-        new(new Point(polygon.Min(static point => point.X), polygon.Min(static point => point.Y)),
-            new Point(polygon.Max(static point => point.X), polygon.Max(static point => point.Y)));
+    private static Rect BoundsOf(MangaOcrPoint[] polygon)
+    {
+        float left = polygon[0].X, right = left;
+        float top = polygon[0].Y, bottom = top;
+        foreach (MangaOcrPoint point in polygon.AsSpan(1))
+        {
+            left = Math.Min(left, point.X);
+            right = Math.Max(right, point.X);
+            top = Math.Min(top, point.Y);
+            bottom = Math.Max(bottom, point.Y);
+        }
+        return new Rect(left, top, (double)right - left, (double)bottom - top);
+    }
 
     private void PublishTranslationOverlay()
     {

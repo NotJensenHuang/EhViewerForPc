@@ -1,10 +1,81 @@
 using System.Net;
+using EhViewerForPc.Core.Storage;
 using EhViewerForPc.Services;
 
 namespace EhViewerForPc.ImageSearch.Ui.Tests;
 
 public sealed class MangaTranslationAssetInstallerTests
 {
+    [Theory]
+    [InlineData(null, "manga-ft-q8")]
+    [InlineData("", "manga-ft-q8")]
+    [InlineData("  ", "manga-ft-q8")]
+    [InlineData("manga-ft-q8", "manga-ft-q8")]
+    [InlineData(" MANGA-FT-Q8 ", "manga-ft-q8")]
+    [InlineData("official", "official")]
+    [InlineData("unknown", "official")]
+    public void DefaultOcrAndExplicitOverridesArePinnedForTheWorker(string? requested, string expected)
+    {
+        var recognition = MangaOcrModel.Select(requested);
+        Assert.Equal(expected, recognition.Id);
+        var resources = new MangaTranslationBackendPaths("native", "models", MangaTranslationModelOption.Choices[0], "verified")
+            { Recognition = recognition };
+        var process = MangaTranslationWorker.CreateStartInfo("page.png", resources, persistent: true);
+        Assert.Equal(expected, process.Environment[MangaOcrModel.EnvironmentKey]);
+        Assert.NotEqual(resources with { Recognition = MangaOcrModel.Official },
+            resources with { Recognition = MangaOcrModel.Manga });
+    }
+
+    [Fact]
+    public void OfficialAndMangaModelsRequireSeparateMatchingWeights()
+    {
+        var official = MangaOcrModel.Official;
+        var manga = MangaOcrModel.Manga;
+        Assert.NotEqual(official.DirectoryName, manga.DirectoryName);
+        Assert.True(manga.Matches(manga.DirectoryName + "/" + manga.TextFile, 498_309_152));
+        Assert.True(manga.Matches(manga.DirectoryName + "/" + manga.VisionFile, 881_769_760));
+        Assert.False(manga.Matches(manga.DirectoryName + "/" + manga.TextFile, official.TextBytes));
+        Assert.False(manga.Matches(official.DirectoryName + "/" + official.VisionFile, official.VisionBytes));
+    }
+
+    [Fact]
+    public async Task MissingResourcesCannotCreateAReceiptOrStartADownloadDuringTranslation()
+    {
+        using var directory = new TestDirectory();
+        using var backend = new MangaTranslationBackendService(new AppPaths(directory.Path));
+        var model = MangaTranslationModelOption.Choices[0];
+        Assert.Null(await backend.ResolveForTranslationAsync(directory.Path, model, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            backend.ResolveForTranslationAsync(directory.Path, model, new CancellationToken(canceled: true)));
+        Assert.Empty(Directory.GetFileSystemEntries(directory.Path));
+    }
+
+    [Fact]
+    public void TemporaryUpgradeFailureRetriesAfterThirtySecondsWhileBadHashesWaitForNewFiles()
+    {
+        const long started = 100_000;
+        var failure = new MangaTranslationBackendService.UpgradeFailure("models", "original", started);
+        Assert.True(failure.ShouldDelay("models", "original", started + 29_999));
+        Assert.False(failure.ShouldDelay("models", "original", started + 30_000));
+        Assert.False(failure.ShouldDelay("models", "changed", started));
+        Assert.False(failure.ShouldDelay("elsewhere", "original", started));
+
+        var badHash = failure with { TemporaryFailureAt = null };
+        Assert.True(badHash.ShouldDelay("models", "original", started + 300_000));
+        Assert.False(badHash.ShouldDelay("models", "replaced", started + 1));
+    }
+
+    [Fact]
+    public async Task UnavailableUpgradeFilesAreNotPermanentHashFailures()
+    {
+        using var directory = new TestDirectory();
+        await Assert.ThrowsAsync<IOException>(() =>
+            MangaTranslationAssetInstaller.VerifyMangaOcrAsync(directory.Path, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            MangaTranslationAssetInstaller.VerifyMangaOcrAsync(directory.Path, new CancellationToken(canceled: true)));
+        Assert.Empty(Directory.GetFileSystemEntries(directory.Path));
+    }
+
     [Fact]
     public void CpuFallbackAssetsPermitSetupWithoutGpuLibraries()
     {
@@ -64,7 +135,7 @@ public sealed class MangaTranslationAssetInstallerTests
         using var installer = new MangaTranslationAssetInstaller(null, progress, client);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            installer.InstallAsync(directory.Path, stop.Token).WaitAsync(TimeSpan.FromSeconds(4)));
+            installer.InstallAsync(directory.Path, stop.Token).WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken));
 
         Assert.DoesNotContain(progress.Updates, update => update.Stage == MangaTranslationInstallStage.Retrying);
         Assert.Empty(Directory.GetFiles(directory.Path));

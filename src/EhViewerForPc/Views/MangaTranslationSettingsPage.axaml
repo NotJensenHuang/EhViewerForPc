@@ -46,7 +46,7 @@
                                Classes="caption" TextWrapping="Wrap" />
           <SelectableTextBlock Text="模型优先使用 GPU，遇到设备或驱动问题时切换到 CPU。在阅读器的执行详情中可以查看每个模型的设备、耗时与切换原因。"
                                Classes="caption" TextWrapping="Wrap" />
-          <SelectableTextBlock Text="两个翻译模型共用 PaddleOCR-VL 1.8 识别资源（约 1.82 GB）。已下载并通过校验的翻译权重可以继续使用。"
+          <SelectableTextBlock Text="{Binding RecognitionDescription}"
                                Classes="caption" TextWrapping="Wrap" />
           <SelectableTextBlock Text="{Binding BubbleModelStatus}" Classes="caption" TextWrapping="Wrap"
                                IsVisible="{Binding !HasUnsavedDirectory}" AutomationProperties.AutomationId="MangaTranslation.BubbleModelStatus" />

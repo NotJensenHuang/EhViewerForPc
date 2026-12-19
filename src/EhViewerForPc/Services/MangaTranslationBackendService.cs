@@ -19,7 +19,10 @@ internal sealed record MangaTranslationInstallProgress(string Message, double Fr
     MangaTranslationInstallStage Stage = MangaTranslationInstallStage.Preparing, string? FileName = null,
     long BytesReceived = 0, long TotalBytes = 0, string? SourceHost = null);
 
-internal sealed record MangaTranslationBackendPaths(string RuntimeDirectory, string ModelDirectory, MangaTranslationModelOption Model, string ModelSignature);
+internal sealed record MangaTranslationBackendPaths(string RuntimeDirectory, string ModelDirectory, MangaTranslationModelOption Model, string ModelSignature)
+{
+    internal MangaOcrModel Recognition { get; init; } = MangaOcrModel.Current;
+}
 
 internal sealed class MangaTranslationException(string message, bool requiresSetup = false) : Exception(message)
 {
@@ -47,6 +50,17 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
     private Task _install = Task.CompletedTask;
     private bool _disposed;
 
+    // 阅读器请求由 MangaTranslationService 串行执行并在退出前等待。仅记住最近一次失败的文件快照。
+    private UpgradeFailure? _failedUpgrade;
+
+    internal sealed record UpgradeFailure(string Directory, string Signature, long? TemporaryFailureAt)
+    {
+        // 确定校验失败时等文件变化。短暂占用、读写失败等仅退避 30 秒，使用单调时钟。
+        internal bool ShouldDelay(string directory, string signature, long now) =>
+            PathIdentity.Comparer.Equals(Directory, directory) && Signature == signature &&
+            (TemporaryFailureAt is null || now - TemporaryFailureAt.Value < 30_000);
+    }
+
     private string LegacyDirectory => Path.Combine(paths.MangaTranslationDirectory, "backend");
 
     public string DefaultModelDirectory => Path.Combine(LegacyDirectory, "models");
@@ -63,7 +77,7 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
 
     public bool IsReady(string? configured, MangaTranslationModelOption? model = null)
     {
-        try { return Resolve(configured, model) is not null; }
+        try { return Resolve(configured, model)?.Recognition == MangaOcrModel.Current; }
         catch (MangaTranslationException) { return false; }
     }
 
@@ -87,11 +101,51 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
     internal MangaTranslationBackendPaths? Resolve(string? configured, MangaTranslationModelOption? model = null)
     {
         if (model is null || MangaTranslationModelOption.Find(model.Id) != model) return null;
+        if (!HasNativeLibraries()) return null;
         string models = GetModelDirectory(configured);
-        string? signature = MangaTranslationAssetInstaller.GetModelSignature(models, model);
-        return signature is not null && HasModelReceipt(models, signature, model) && HasNativeLibraries()
+        return ResolveVerified(models, model, MangaOcrModel.Current) ??
+            (string.IsNullOrWhiteSpace(MangaOcrModel.RequestedId) ? ResolveVerified(models, model, MangaOcrModel.Official) : null);
+    }
+
+    private MangaTranslationBackendPaths? ResolveVerified(string models, MangaTranslationModelOption model, MangaOcrModel recognition)
+    {
+        string? signature = MangaTranslationAssetInstaller.GetModelSignature(models, model, recognition);
+        return signature is not null && HasModelReceipt(models, signature, model, recognition)
             ? new MangaTranslationBackendPaths(NativeDirectory, models, model,
-                MangaTranslationAssetInstaller.AddBubbleSignature(models, signature)) : null;
+                MangaTranslationAssetInstaller.AddBubbleSignature(models, signature)) { Recognition = recognition } : null;
+    }
+
+    internal async Task<MangaTranslationBackendPaths?> ResolveForTranslationAsync(string? configured,
+        MangaTranslationModelOption? model, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var ready = Resolve(configured, model);
+        if (ready is null || ready.Recognition == MangaOcrModel.Current) return ready;
+
+        // 只有默认选择回退到同目录、同译者的有效官方版时才会走这里。校验前后均核对共享资产，
+        // 既有回执不能代替 Q8 自身的 SHA-256，也不能借升级去下载文件或重新接受译者许可。
+        string models = ready.ModelDirectory;
+        string? signature = MangaTranslationAssetInstaller.GetModelSignature(models, ready.Model);
+        if (signature is null || _failedUpgrade?.ShouldDelay(models, signature, Environment.TickCount64) == true)
+            return ready;
+        bool hashMismatch = false;
+        try
+        {
+            hashMismatch = !await MangaTranslationAssetInstaller.VerifyMangaOcrAsync(models, token).ConfigureAwait(false);
+            if (!hashMismatch && ResolveVerified(models, ready.Model, MangaOcrModel.Official) == ready)
+            {
+                await WriteModelReceiptAsync(models, signature, token, ready.Model).ConfigureAwait(false);
+                _failedUpgrade = null;
+                return Resolve(configured, model);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MangaTranslationException)
+        {
+            // 可选升级失败不影响仍然有效的官方版。文件更换或主动准备后可重新校验。
+        }
+        token.ThrowIfCancellationRequested();
+        _failedUpgrade = new UpgradeFailure(models, signature, hashMismatch ? null : Environment.TickCount64);
+        return Resolve(configured, model);
     }
 
     private async Task InstallCoreAsync(string? configured, IProgress<MangaTranslationInstallProgress>? progress,
@@ -102,23 +156,19 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
             throw new MangaTranslationException(MissingNativeLibrariesMessage);
 
         string models = GetModelDirectory(configured);
-        string root = NormalizeLocalDirectory(paths.MangaTranslationDirectory, "应用数据目录必须位于本机磁盘上的实际目录。");
+        _ = NormalizeLocalDirectory(paths.MangaTranslationDirectory, "应用数据目录必须位于本机磁盘上的实际目录。");
         string? configuredCache = Environment.GetEnvironmentVariable(CacheVariable);
         string? cache = string.IsNullOrWhiteSpace(configuredCache) ? null
             : NormalizeLocalDirectory(configuredCache, "离线资源缓存路径无效。");
-        string id = Guid.NewGuid().ToString("N")[..16];
-        string staging = Path.Combine(root, ".install-" + id);
-
         try
         {
-            Directory.CreateDirectory(staging);
             Directory.CreateDirectory(models);
             string? signature = MangaTranslationAssetInstaller.GetModelSignature(models, model);
             using var installer = new MangaTranslationAssetInstaller(cache, progress);
-            if (signature is null || !HasModelReceipt(models, signature, model))
+            if (signature is null || !HasModelReceipt(models, signature, model, MangaOcrModel.Current))
             {
                 signature = await installer.InstallAsync(models, token, model).ConfigureAwait(false);
-                await WriteModelReceiptAsync(models, signature, staging, token, model).ConfigureAwait(false);
+                await WriteModelReceiptAsync(models, signature, token, model).ConfigureAwait(false);
             }
             bool bubbleReady = await TryPrepareBubbleModelAsync(installer, models, token).ConfigureAwait(false);
             progress?.Report(new MangaTranslationInstallProgress(bubbleReady ? "本地识别与翻译模型已就绪。" :
@@ -130,15 +180,6 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
                                    or System.ComponentModel.Win32Exception or OperationCanceledException)
         {
             throw new MangaTranslationException("本地翻译资源安装失败。请检查网络、目录权限和剩余空间后重试。");
-        }
-        finally
-        {
-            // 仅清理本次安装独占的暂存目录，保留已经验明并完成提交的模型。
-            if (PathIdentity.Comparer.Equals(Path.GetDirectoryName(staging), root) && IsLocalDirectory(staging))
-            {
-                try { Directory.Delete(staging, recursive: true); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
         }
     }
 
@@ -156,34 +197,46 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
         }
     }
 
-    private string ModelReceiptPath(string modelDirectory, MangaTranslationModelOption model)
+    private string ModelReceiptPath(string modelDirectory, MangaTranslationModelOption model, MangaOcrModel recognition)
     {
         string pathKey = OperatingSystem.IsWindows() ? modelDirectory.ToUpperInvariant() : modelDirectory;
-        byte[] key = SHA256.HashData(Encoding.UTF8.GetBytes("runtime-v2-" + model.Id + "|" + pathKey));
+        // 固定官方版和漫画版各自的历史键，不能因为默认选择改变而覆盖另一版的回执。
+        string variant = recognition == MangaOcrModel.Official ? "" : recognition.Id + "-";
+        byte[] key = SHA256.HashData(Encoding.UTF8.GetBytes("runtime-v2-" + variant + model.Id + "|" + pathKey));
         return Path.Combine(paths.MangaTranslationDirectory, "verified-models", Convert.ToHexString(key) + ".txt");
     }
 
-    private bool HasModelReceipt(string models, string signature, MangaTranslationModelOption model)
+    private bool HasModelReceipt(string models, string signature, MangaTranslationModelOption model, MangaOcrModel recognition)
     {
-        string receipt = ModelReceiptPath(models, model);
+        string receipt = ModelReceiptPath(models, model, recognition);
         if (!IsLocalFile(receipt, Encoding.UTF8.GetByteCount(signature))) return false;
         try { return File.ReadAllText(receipt) == signature; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private async Task WriteModelReceiptAsync(string models, string signature, string staging, CancellationToken token, MangaTranslationModelOption model)
+    private async Task WriteModelReceiptAsync(string models, string signature, CancellationToken token, MangaTranslationModelOption model)
     {
         if (MangaTranslationAssetInstaller.GetModelSignature(models, model) != signature)
             throw new MangaTranslationException("模型文件在验证后发生变化。请关闭可能占用该目录的程序，再重试下载。");
 
-        string receipt = ModelReceiptPath(models, model);
+        string receipt = ModelReceiptPath(models, model, MangaOcrModel.Current);
         string directory = Path.GetDirectoryName(receipt)!;
         if (!IsLocalDirectory(directory)) throw new IOException("本地模型校验记录目录无效。");
         Directory.CreateDirectory(directory);
-        string temporary = Path.Combine(staging, "model-receipt.txt");
-        await File.WriteAllTextAsync(temporary, signature, token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        File.Move(temporary, receipt, overwrite: true);
+        string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            await File.WriteAllTextAsync(temporary, signature, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (MangaTranslationAssetInstaller.GetModelSignature(models, model) != signature)
+                throw new IOException("写入校验记录时模型文件已变化。");
+            File.Move(temporary, receipt, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static bool HasNativeLibraries() => HasNativeLibraries(NativeDirectory);

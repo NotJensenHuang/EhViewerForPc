@@ -15,8 +15,87 @@ using SkiaSharp;
 
 namespace EhViewerForPc.ImageSearch.Ui.Tests;
 
-public sealed class ReaderAutoTranslationTests
+public sealed partial class ReaderAutoTranslationTests
 {
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("Japanese", false)]
+    [InlineData("Chinese / Japanese", false)]
+    [InlineData("Chinese", true)]
+    [InlineData("traditional chinese", true)]
+    [InlineData("English", true)]
+    public void OnlyConfirmedNonJapaneseLanguageDefersPreparation(string? language, bool defer) =>
+        Assert.Equal(defer, ReaderViewModel.HasNonJapaneseHint(language));
+
+    [AvaloniaFact]
+    public async Task SkippedPageDelaysButDoesNotCancelTranslationOfTheNextJapanesePage()
+    {
+        using var fixture = new Fixture();
+        fixture.Services.Settings.DefaultReadingMode = ReadingMode.Single;
+        fixture.Services.SaveReaderAutoTranslation(true);
+        using var page = fixture.CreateReader();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        try
+        {
+            window.Show();
+            var first = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.False(first.Context.DeferPreparation);
+            first.Completion.SetResult(new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 160, 240,
+                [new("你好", "", 8, 8, 80, 72) { Review = MangaTranslationRegionReview.AlreadyChinese }]));
+            await WaitForAsync(() => !page.ViewModel.IsTranslationRunning, deadline.Token);
+            Assert.True(page.ViewModel.TryNavigateToPageNumber(2));
+            var second = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.True(second.Context.DeferPreparation);
+            second.Completion.SetResult(Response("日本語对白译文"));
+            await WaitForAsync(() => page.ViewModel.HasImageTranslation, deadline.Token);
+            Assert.True(page.ViewModel.TryNavigateToPageNumber(3));
+            var third = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.False(third.Context.DeferPreparation);
+            third.Completion.SetResult(Response("第三页"));
+            await WaitForAsync(() => !page.ViewModel.IsTranslationRunning, deadline.Token);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task ManualTranslationCanRetrySkippedTextAfterAnErrorAndKeepTheSuccessfulResult()
+    {
+        using var fixture = new Fixture();
+        fixture.Services.SaveReaderAutoTranslation(true);
+        using var page = fixture.CreateReader();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        try
+        {
+            window.Show();
+            var first = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.True(first.Context.Automatic);
+            first.Completion.SetResult(new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 160, 240,
+                [new("你好吗", "", 8, 8, 80, 72) { Review = MangaTranslationRegionReview.AlreadyChinese }]));
+            await WaitForAsync(() => !page.ViewModel.IsTranslationRunning, deadline.Token);
+            Assert.Contains("跳过自动翻译", page.ViewModel.TranslationText);
+            Assert.Contains("可手动翻译", page.ViewModel.AutomaticTranslationStatus);
+            Assert.False(page.ViewModel.IsTranslationOpen);
+            Assert.DoesNotContain("待复核", page.ViewModel.TranslationText);
+            Assert.Null(page.ViewModel.ActiveTranslationOverlay);
+            Task manual = page.TranslateCurrentPageAsync();
+            var failed = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            Assert.False(failed.Context.Automatic);
+            failed.Completion.SetException(new MangaTranslationException("暂时失败"));
+            await manual;
+            Assert.Contains("你好吗", page.ViewModel.TranslationText);
+            manual = page.TranslateCurrentPageAsync();
+            var retry = await fixture.Requests.Reader.ReadAsync(deadline.Token);
+            retry.Completion.SetResult(Response("手动译文"));
+            await manual;
+            await page.TranslateCurrentPageAsync();
+            Assert.Contains("手动译文", page.ViewModel.TranslationText);
+            Assert.False(fixture.Requests.Reader.TryRead(out _));
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(ReadingMode.Single)]
     [InlineData(ReadingMode.Double)]
@@ -273,7 +352,11 @@ public sealed class ReaderAutoTranslationTests
             window.Show();
             var request = await fixture.Requests.Reader.ReadAsync(deadline.Token);
             Assert.False(request.RetryGpu);
-            request.Completion.SetResult(FallbackResponse());
+            var fallback = FallbackResponse();
+            request.Completion.SetResult(fallback with
+            {
+                Regions = [.. fallback.Regions, new("你好吗", "", 8, 120, 80, 72) { Review = MangaTranslationRegionReview.AlreadyChinese }],
+            });
             await WaitForAsync(() => page.ViewModel.HasTranslationGpuFallback, deadline.Token);
             Assert.Contains("复用曾切换到 CPU", page.ViewModel.AutomaticTranslationStatus);
             page.ViewModel.OpenTranslationTextCommand.Execute(null);
@@ -293,6 +376,7 @@ public sealed class ReaderAutoTranslationTests
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var retry = await fixture.Requests.Reader.ReadAsync(deadline.Token);
             Assert.True(retry.RetryGpu);
+            Assert.True(retry.Context.Automatic);
             Assert.Equal(request.Image, retry.Image);
             Assert.False(button.IsEnabled);
             page.ViewModel.CancelTranslationCommand.Execute(null);
@@ -305,6 +389,7 @@ public sealed class ReaderAutoTranslationTests
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var confirmed = await fixture.Requests.Reader.ReadAsync(deadline.Token);
             Assert.True(confirmed.RetryGpu);
+            Assert.True(confirmed.Context.Automatic);
             confirmed.Completion.SetResult(Response("新译文") with
             {
                 Execution = [new(MangaInferenceStage.Recognition, MangaExecutionProvider.Vulkan, "某款独立显卡", 31, null)],

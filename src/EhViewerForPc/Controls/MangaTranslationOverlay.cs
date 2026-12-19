@@ -19,7 +19,7 @@ public readonly record struct MangaTranslationOverlayRegion(Rect Bounds, string 
 {
     internal Rect? SafeTextBounds { get; init; }
     internal Rect? BalancedTextBounds { get; init; }
-    internal Rect[]? SourceMasks { get; init; }
+    internal MangaTranslationMask[]? SourceMasks { get; init; }
 }
 
 /// <summary>在用于识别的定向图片坐标中排版，绘制时复用阅读器的图像矩形。</summary>
@@ -61,6 +61,9 @@ public sealed class MangaTranslationOverlay
         Width = width;
         Height = height;
         _regions = regions.ToArray();
+        for (int i = 0; i < _regions.Length; i++)
+            if (_regions[i].SourceMasks is { Length: > 1 } masks)
+                _regions[i] = _regions[i] with { SourceMasks = MangaTranslationMask.RemoveContained(masks) };
         _layouts = new RegionLayout?[_regions.Length];
         _layoutMeasured = new bool[_regions.Length];
         _drawInPlace = new bool[_regions.Length];
@@ -68,7 +71,7 @@ public sealed class MangaTranslationOverlay
             static region => FitsTextBudget(region.Translation.AsSpan().Trim(), ShortTranslationLength));
         _visibleSources = new Rect[_regions.Length];
         _captions = new CaptionCache[_regions.Length];
-        _occupied = new List<Rect>(_regions.Length * 2);
+        _occupied = new List<Rect>(_regions.Length);
         _culture = CultureInfo.GetCultureInfo(targetLanguage);
         _flowDirection = _culture.TextInfo.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         _typeface = new Typeface(_culture.TwoLetterISOLanguageName switch
@@ -117,23 +120,26 @@ public sealed class MangaTranslationOverlay
             Rect visibleBounds = ToScreen(protectedBounds).Intersect(visible);
             if (visibleBounds.Width > 0 && visibleBounds.Height > 0) _occupied.Add(visibleBounds);
         }
+        for (int i = 0; i < _visibleSources.Length; i++)
+            _visibleSources[i] = ToScreen(_regions[i].Bounds).Intersect(visible);
+
         for (int i = 0; i < _regions.Length; i++)
         {
             Rect source = _regions[i].Bounds.Intersect(imagePixels);
             Rect text = _textBounds[i];
             if (!source.Intersects(visiblePixels) && !text.Intersects(visiblePixels)) continue;
+            // 避让失败时即使原框能容纳译文，也不能把原字和待核对的邻字一起刷白。
+            if (MeasureBacking(_regions[i], source.Intersect(visiblePixels)) * scaleX * scaleY >
+                    (_shortTranslations[i] ? shortBackingLimit : backingLimit) ||
+                HasCollision(_visibleSources[i], i)) continue;
             RegionLayout? layout = MeasureLayout(i, source);
-            if (layout is not null &&
-                layout.FontSize * displayScale >= MinimumDisplayFontSize &&
-                layout.FontSize * largestScale <= MaximumDisplayFontSize &&
-                MeasureBacking(_regions[i], source.Intersect(visiblePixels)) * scaleX * scaleY <=
-                    (_shortTranslations[i] ? shortBackingLimit : backingLimit))
-            {
-                _drawInPlace[i] = true;
-                // 气泡外的标签需避开原本已经可读的译文与其原字遮罩。
-                _occupied.Add(ToScreen(layout.Bounds).Intersect(visible));
-                _occupied.Add(ToScreen(source).Intersect(visible));
-            }
+            if (layout is null || layout.FontSize * displayScale < MinimumDisplayFontSize) continue;
+            Rect placed = ToScreen(layout.Bounds).Intersect(visible);
+            if (placed.Width <= 0 || placed.Height <= 0 ||
+                (layout.Bounds != source && HasCollision(placed, i)) ||
+                !layout.HasVisibleInk(visiblePixels, largestScale)) continue;
+            _drawInPlace[i] = true;
+            _occupied.Add(placed);
         }
 
         using var clipToView = context.PushClip(visible);
@@ -148,11 +154,7 @@ public sealed class MangaTranslationOverlay
 
                 if (region.SourceMasks is { Length: > 0 } sourceMasks)
                 {
-                    foreach (Rect mask in sourceMasks)
-                    {
-                        Rect clipped = mask.Intersect(cover);
-                        if (clipped.Width > 0 && clipped.Height > 0) context.FillRectangle(Brushes.White, clipped);
-                    }
+                    foreach (MangaTranslationMask mask in sourceMasks) mask.Draw(context, cover);
                 }
                 else
                 {
@@ -165,22 +167,19 @@ public sealed class MangaTranslationOverlay
                 RegionLayout? layout = _layouts[i];
                 if (!_drawInPlace[i] || layout is null ||
                     !layout.Bounds.Intersects(visiblePixels)) continue;
-                using var clip = context.PushClip(layout.Bounds);
-                context.DrawText(layout.Text, layout.Origin);
+                layout.Draw(context, largestScale);
             }
         }
 
         Rect available = visible.Deflate(new Thickness(2));
         if (available.Width <= 2 * CaptionPadding || available.Height <= 2 * CaptionPadding) return;
         var captionSpace = new Size(Math.Min(available.Width, MaximumCaptionWidth), Math.Min(available.Height, MaximumCaptionHeight));
-        for (int i = 0; i < _visibleSources.Length; i++)
-            _visibleSources[i] = ToScreen(_regions[i].Bounds).Intersect(visible);
-
         for (int i = 0; i < _regions.Length; i++)
         {
             // 气泡外标签以屏幕 DIP 绘制，缩放和平移只改变锚点和可用空间。
             if (_drawInPlace[i]) continue;
             Rect anchor = ToScreen(_textBounds[i]).Intersect(visible);
+            if (anchor.Width <= 0 || anchor.Height <= 0) anchor = _visibleSources[i];
             if (anchor.Width <= 0 || anchor.Height <= 0) continue;
             CaptionLayout? caption = null;
             Rect box = default;
@@ -189,13 +188,14 @@ public sealed class MangaTranslationOverlay
             {
                 if (candidate.Compact && caption is { Compact: false }) break;
                 if (candidate.Size.Width * candidate.Size.Height > captionLimit) continue;
-                if (FindCaptionPosition(anchor, candidate.Size, available, _visibleSources, i) is not { } placement) continue;
+                if (FindCaptionPosition(anchor, candidate.Size, available, i) is not { } placement) continue;
                 Rect overlap = placement.Intersect(anchor);
                 double outside = placement.Width * placement.Height - overlap.Width * overlap.Height;
                 if (outside >= spill) continue;
                 spill = outside;
                 box = placement;
                 caption = candidate;
+                if (spill <= 0) break;
             }
             if (caption is null) continue;
 
@@ -205,14 +205,14 @@ public sealed class MangaTranslationOverlay
         }
     }
 
-    // 白底和字高都按实际画面计算。超限时保留原画，只尝试用可读的小标签展示译文。
+    // 白底按实际可见画面保守估计。超限时保留原画，只尝试用可读的小标签展示译文。
     private static double MeasureBacking(MangaTranslationOverlayRegion region, Rect cover)
     {
         if (region.SourceMasks is not { Length: > 0 } masks) return cover.Width * cover.Height;
         double area = 0;
-        foreach (Rect mask in masks)
+        foreach (MangaTranslationMask mask in masks)
         {
-            Rect clipped = mask.Intersect(cover);
+            Rect clipped = mask.Bounds.Intersect(cover);
             area += clipped.Width * clipped.Height;
         }
         return area;
@@ -225,11 +225,15 @@ public sealed class MangaTranslationOverlay
         string translation = _regions[index].Translation;
         RegionLayout? best = _layouts[index] is { } measured && measured.Bounds == textBounds
             ? measured : CreateLayout(textBounds, translation);
-        if (textBounds != source)
+        if (textBounds != source && (best is null || !TextArea(textBounds).Contains(TextArea(source))))
         {
             RegionLayout? sourceLayout = CreateLayout(source, translation);
             if (sourceLayout is not null && (best is null || sourceLayout.FontSize > best.FontSize)) best = sourceLayout;
         }
+        // 没有可靠的浅底气泡时，列间空隙或斜框外可能是深色画面。只给这类译文加细描边。
+        if (best is not null && best.Bounds == source && _regions[index].SourceMasks is { Length: > 0 } masks &&
+            (masks.Length > 1 || !masks[0].Contains(TextArea(source))))
+            best.PrepareOutline();
         _layouts[index] = best;
         _layoutMeasured[index] = true;
         return best;
@@ -293,8 +297,16 @@ public sealed class MangaTranslationOverlay
         return new CaptionLayout(new Size(width, formatted.Height + 2 * CaptionPadding), formatted);
     }
 
-    private Rect? FindCaptionPosition(Rect anchor, Size size, Rect available,
-        ReadOnlySpan<Rect> sourceBounds, int owner)
+    private bool HasCollision(Rect box, int owner)
+    {
+        foreach (Rect occupied in _occupied)
+            if (box.Intersects(occupied)) return true;
+        for (int i = 0; i < _visibleSources.Length; i++)
+            if (i != owner && box.Intersects(_visibleSources[i])) return true;
+        return false;
+    }
+
+    private Rect? FindCaptionPosition(Rect anchor, Size size, Rect available, int owner)
     {
         double right = available.Right - size.Width;
         double bottom = available.Bottom - size.Height;
@@ -323,18 +335,8 @@ public sealed class MangaTranslationOverlay
                 double distance = offset.X * offset.X + offset.Y * offset.Y;
                 if (overlap < minimumOverlap || overlap < bestOverlap ||
                     (overlap == bestOverlap && distance >= bestDistance)) continue;
-                bool collision = false;
-                foreach (Rect occupied in _occupied)
-                {
-                    if (!box.Intersects(occupied)) continue;
-                    collision = true;
-                    break;
-                }
-                for (int i = 0; !collision && i < sourceBounds.Length; i++)
-                {
-                    if (i != owner && box.Intersects(sourceBounds[i])) collision = true;
-                }
-                if (collision) continue;
+                if (HasCollision(box, owner)) continue;
+                if (distance == 0) return box;
                 best = box;
                 bestOverlap = overlap;
                 bestDistance = distance;
@@ -445,39 +447,46 @@ public sealed class MangaTranslationOverlay
             : new Rect(rect.Left, edge, rect.Width, rect.Bottom - edge);
     }
 
+    private static Rect TextArea(Rect bounds)
+    {
+        double padding = Math.Clamp(Math.Min(bounds.Width, bounds.Height) * 0.08, 0.4, 6);
+        return bounds.Deflate(new Thickness(padding));
+    }
+
     private RegionLayout? CreateLayout(Rect bounds, string translation)
     {
         if (bounds.Width < 3 || bounds.Height < 3 || string.IsNullOrWhiteSpace(translation)) return null;
         string text = translation.Trim();
         if (!FitsTextBudget(text)) return null;
 
-        double padding = Math.Clamp(Math.Min(bounds.Width, bounds.Height) * 0.08, 0.4, 6);
-        var inner = new Rect(bounds.X + padding, bounds.Y + padding, bounds.Width - 2 * padding, bounds.Height - 2 * padding);
-        double largest = Math.Min(inner.Width, inner.Height);
-        bool Fits(double size)
-        {
-            FormattedText probe = CreateText(text, size, inner.Width);
-            return probe.Height <= inner.Height && probe.Width <= inner.Width;
-        }
-
-        if (largest < 1 || !Fits(1)) return null;
-        double fontSize = LargestFittingSize(1, largest, Fits);
-        FormattedText formatted = CreateText(text, fontSize, inner.Width);
-        var origin = new Point(inner.X, inner.Y + (inner.Height - formatted.Height) / 2);
-        return new RegionLayout(bounds, formatted, origin, fontSize);
-    }
-
-    private static double LargestFittingSize(double minimum, double maximum, Func<double, bool> fits)
-    {
-        if (fits(maximum)) return maximum;
+        Rect inner = TextArea(bounds);
+        double maximum = Math.Min(inner.Width, inner.Height);
+        if (maximum < 1) return null;
+        // 保留二分搜索最后一次能完整排下的真实字形，避免再测一遍同一字号。
+        double minimum = 1;
+        FormattedText? best = TryFit(maximum);
+        if (best is not null) minimum = maximum;
         for (int attempt = 0; attempt < 12 && maximum - minimum > 0.2; attempt++)
         {
             double middle = (minimum + maximum) / 2;
-            if (fits(middle)) minimum = middle;
+            if (TryFit(middle) is { } fit)
+            {
+                minimum = middle;
+                best = fit;
+            }
             else maximum = middle;
         }
 
-        return minimum;
+        best ??= TryFit(minimum);
+        if (best is null) return null;
+        var origin = new Point(inner.X, inner.Y + (inner.Height - best.Height) / 2);
+        return new RegionLayout(bounds, best, origin, minimum);
+
+        FormattedText? TryFit(double size)
+        {
+            FormattedText probe = CreateText(text, size, inner.Width);
+            return probe.Height <= inner.Height && probe.Width <= inner.Width ? probe : null;
+        }
     }
 
     private FormattedText CreateText(string text, double size, double width) =>
@@ -501,5 +510,55 @@ public sealed class MangaTranslationOverlay
     }
     private readonly record struct CaptionCache(Size Space, double Width, CaptionLayout[] Layouts);
 
-    private sealed record RegionLayout(Rect Bounds, FormattedText Text, Point Origin, double FontSize);
+    private sealed class RegionLayout(Rect bounds, FormattedText text, Point origin, double fontSize)
+    {
+        private Geometry? _outline;
+        private Pen? _pen;
+        private Rect? _inkBounds;
+        public Rect Bounds { get; } = bounds;
+        public double FontSize { get; } = fontSize;
+
+        public void PrepareOutline()
+        {
+            _outline = text.BuildGeometry(origin);
+            _pen = new Pen(Brushes.White, FontSize * 0.14, lineJoin: PenLineJoin.Round);
+        }
+
+        public bool HasVisibleInk(Rect visible, double largestScale)
+        {
+            if (visible.Contains(Bounds)) return true;
+            // 平移后可能只剩气泡边缘。按与绘制相同的限字号变换检查字形，避免只画遮罩。
+            Rect ink = _inkBounds ??= (_outline ?? text.BuildGeometry(origin))?.Bounds ?? default(Rect);
+            if (TextTransform(largestScale) is { } transform) ink = ink.TransformToAABB(transform);
+            return ink.Intersects(visible.Intersect(Bounds));
+        }
+
+        private Matrix? TextTransform(double largestScale)
+        {
+            double size = FontSize * largestScale;
+            if (size <= MaximumDisplayFontSize) return null;
+            // 大气泡或放大阅读时保留已测量的换行和中心，只限制最终字高。
+            double scale = MaximumDisplayFontSize / size;
+            Point center = Bounds.Center;
+            return new Matrix(scale, 0, 0, scale, center.X * (1 - scale), center.Y * (1 - scale));
+        }
+
+        public void Draw(DrawingContext context, double largestScale)
+        {
+            using var clip = context.PushClip(Bounds);
+            if (TextTransform(largestScale) is not { } transform)
+            {
+                DrawText(context);
+                return;
+            }
+            using var limit = context.PushTransform(transform);
+            DrawText(context);
+        }
+
+        private void DrawText(DrawingContext context)
+        {
+            if (_outline is not null) context.DrawGeometry(Brushes.White, _pen, _outline);
+            context.DrawText(text, origin);
+        }
+    }
 }

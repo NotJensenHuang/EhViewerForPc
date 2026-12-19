@@ -329,6 +329,7 @@ internal static partial class MangaOcr
     {
         token.ThrowIfCancellationRequested();
         if (regions.Count == 0) return regions;
+        if (regions.Count > 1) FoldSubregions(regions, token);
         var source = new ImagePixels(pixels, width, height, stride, 4);
         var result = new List<MangaOcrRegion>(regions.Count);
         var vertical = new List<MangaOcrRegion>();
@@ -378,6 +379,10 @@ internal static partial class MangaOcr
             candidates.Sort(static (first, second) => CenterY(first).CompareTo(CenterY(second)));
 
         // 用书写方向上的最近邻组成一条链。页内排序时穿插的音效不会截断对话。
+        // 同一气泡中的双语对照应分开。数字和标点可以附着到对白，但不能借它们跨语言合并。
+        var languages = new MangaTranslationRegionReview?[candidates.Count];
+        for (int i = 0; i < candidates.Count; i++)
+            languages[i] = DialogueLanguage(candidates[i].Text);
         int[] next = new int[candidates.Count];
         int[] previous = new int[candidates.Count];
         Array.Fill(next, -1);
@@ -387,13 +392,18 @@ internal static partial class MangaOcr
             token.ThrowIfCancellationRequested();
             MangaOcrRegion first = candidates[i];
             int? bubble = first.BubbleInstanceId;
-            for (int prior = previous[i]; bubble is null && prior >= 0; prior = previous[prior])
-                bubble = candidates[prior].BubbleInstanceId;
+            MangaTranslationRegionReview? language = languages[i];
+            for (int prior = previous[i]; prior >= 0 && (bubble is null || language is null); prior = previous[prior])
+            {
+                bubble ??= candidates[prior].BubbleInstanceId;
+                language ??= languages[prior];
+            }
             for (int j = i + 1; j < candidates.Count; j++)
             {
                 MangaOcrRegion second = candidates[j];
                 double distance = vertical ? CenterX(first) - CenterX(second) : CenterY(second) - CenterY(first);
                 if (distance > (vertical ? first.Width * 1.55 : first.Height * 1.60)) break;
+                if (language.HasValue && languages[j].HasValue && language != languages[j]) continue;
                 if (bubble is { } firstBubble && second.BubbleInstanceId is { } secondBubble &&
                     firstBubble != secondBubble)
                     continue;
@@ -418,6 +428,15 @@ internal static partial class MangaOcr
 
             output.Add(JoinDialogue(candidates, next, i, vertical));
         }
+    }
+
+    private static MangaTranslationRegionReview? DialogueLanguage(string text)
+    {
+        MangaTranslationRegionReview language = MangaTranslationSource.Classify(text);
+        if (language != MangaTranslationRegionReview.NonJapanese) return language;
+        foreach (Rune rune in text.EnumerateRunes())
+            if (Rune.IsLetter(rune) && rune.Value is not ('ー' or 'ｰ')) return language;
+        return null;
     }
 
     private static double CenterX(MangaOcrRegion region) => region.X + region.Width * 0.5;

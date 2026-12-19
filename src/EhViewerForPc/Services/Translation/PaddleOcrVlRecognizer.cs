@@ -9,10 +9,6 @@ internal readonly record struct PaddleOcrVlReading(string Text, bool Truncated);
 
 internal sealed unsafe class PaddleOcrVlRecognizer : IDisposable
 {
-    private const string TextModelFile = "PaddleOCR-VL-1.8-GGUF.gguf";
-    private const string VisionModelFile = "PaddleOCR-VL-1.8-GGUF-mmproj.gguf";
-    private const long TextModelSize = 935_768_736;
-    private const long VisionModelSize = 881_770_560;
     private const uint ContextTokens = 2048;
     private const uint BatchTokens = 512;
     private const int OutputTokens = 512;
@@ -46,10 +42,11 @@ internal sealed unsafe class PaddleOcrVlRecognizer : IDisposable
     internal PaddleOcrVlRecognizer(string modelDirectory, string runtimeDirectory, bool useGpu, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        string textPath = Path.Combine(modelDirectory, TextModelFile);
-        string visionPath = Path.Combine(modelDirectory, VisionModelFile);
-        if (!MangaTranslationBackendService.IsLocalFile(textPath, TextModelSize) ||
-            !MangaTranslationBackendService.IsLocalFile(visionPath, VisionModelSize))
+        MangaOcrModel model = MangaOcrModel.Current;
+        string textPath = Path.Combine(modelDirectory, model.TextFile);
+        string visionPath = Path.Combine(modelDirectory, model.VisionFile);
+        if (!MangaTranslationBackendService.IsLocalFile(textPath, model.TextBytes) ||
+            !MangaTranslationBackendService.IsLocalFile(visionPath, model.VisionBytes))
             throw new MangaTranslationException("PaddleOCR-VL 模型文件未准备完整。", requiresSetup: true);
 
         _native = LlamaNative.Get(runtimeDirectory);
@@ -61,8 +58,8 @@ internal sealed unsafe class PaddleOcrVlRecognizer : IDisposable
         GpuName = useGpu ? _native.DeviceDescription : null;
         try
         {
-            _textFile = OpenModel(textPath, TextModelSize);
-            _visionFile = OpenModel(visionPath, VisionModelSize);
+            _textFile = OpenModel(textPath, model.TextBytes);
+            _visionFile = OpenModel(visionPath, model.VisionBytes);
             Initialize(textPath, visionPath, device, token);
         }
         catch
@@ -251,7 +248,9 @@ internal sealed unsafe class PaddleOcrVlRecognizer : IDisposable
 
     private PaddleOcrVlReading Generate(int position, CancellationToken token)
     {
-        Span<int> output = stackalloc int[OutputTokens];
+        // 漫画微调版按单框训练，采用其建议的最大生成长度；官方版继续支持长段落。
+        int limit = MangaOcrModel.Current == MangaOcrModel.Manga ? 128 : OutputTokens;
+        Span<int> output = stackalloc int[limit];
         for (int count = 0; count < output.Length; count++)
         {
             int next = Sample(token);
@@ -259,6 +258,8 @@ internal sealed unsafe class PaddleOcrVlRecognizer : IDisposable
                 return new(DecodeText(output[..count]), Truncated: false);
 
             output[count] = next;
+            if (HasRepetitionLoop(output[..(count + 1)]))
+                return new(DecodeText(output[..(count + 1)]), Truncated: true);
             _visionApi.ClearBatch(_decodeBatch);
             int index = _visionApi.AddToken(_decodeBatch, 0, next);
             if (index < 0 || _visionApi.SetPosition(_decodeBatch, index, &position) == 0 ||
@@ -270,6 +271,19 @@ internal sealed unsafe class PaddleOcrVlRecognizer : IDisposable
 
         bool truncated = _native.IsEndOfGeneration(_vocabulary, Sample(token)) == 0;
         return new(DecodeText(output), truncated);
+    }
+
+    // 小字、空白裁块偶尔让贪心解码循环。只在连续 64 个词元严格周期重复时中止，
+    // 保留已识别的原文并标为待复核，不要把正常的短拟声词、叫喊或省略号当成故障。
+    internal static bool HasRepetitionLoop(ReadOnlySpan<int> tokens)
+    {
+        const int window = 64;
+        if (tokens.Length < window) return false;
+        ReadOnlySpan<int> tail = tokens[^window..];
+        for (int period = 1; period <= 8; period++)
+            if (tail[^1] == tail[^(period + 1)] && tail[period..].SequenceEqual(tail[..^period]))
+                return true;
+        return false;
     }
 
     private static void CheckInferenceResult(int result, string message, CancellationToken token)

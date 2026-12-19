@@ -327,25 +327,186 @@ public sealed class MangaTranslationOverlayTests
         if (duplicate)
         {
             Assert.Equal(new Rect(110, 54, 92, 108), space);
-            Assert.Equal(new Rect(140, 60, 32, 100), Assert.Single(masks!));
+            Assert.Equal(new Rect(140, 60, 32, 100), Assert.Single(masks!).Bounds);
         }
         else Assert.Null(space);
         Assert.Equal(duplicate, coveredObservations.Contains(2));
         Assert.Equal(duplicate, coveredDetections.Contains(2));
     }
 
+    [AvaloniaFact]
+    public void MissingBubbleKeepsArtworkBetweenTwoTranslatedColumns()
+    {
+        var source = new Rect(80, 60, 90, 78);
+        var region = new MangaTranslationRegion("こんにちは", "你好", 80, 60, 90, 78)
+        {
+            SourceRegionIds = [1, 2],
+        };
+        var page = new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 280, 210, [region])
+        {
+            OcrObservations =
+            [
+                new(1, Box(150, 60, 20, 78), 0.96f, "こんに", MangaOcrDirection.Vertical, MangaOcrReview.None),
+                new(2, Box(80, 60, 20, 78), 0.95f, "ちは", MangaOcrDirection.Vertical, MangaOcrReview.None),
+            ],
+        };
+        Rect? space = ReaderViewModel.GetOverlaySpace(page, region, [], [], out _, out var masks);
+        Assert.Null(space);
+        var overlay = new MangaTranslationOverlay(page.Width, page.Height,
+            [new(source, region.TranslatedText) { SourceMasks = masks }]);
+        using SKBitmap result = Render(overlay, new Rect(0, 0, page.Width, page.Height),
+            [new Rect(150, 60, 20, 78), new Rect(80, 60, 20, 78)], source);
+
+        Assert.Equal(SKColors.White, result.GetPixel(83, 63));
+        Assert.Equal(SKColors.White, result.GetPixel(165, 63));
+        Assert.Equal(SKColors.Pink, result.GetPixel(123, 63));
+        Assert.True(CountInk(result, new PixelRect(80, 60, 90, 78)) > 100);
+    }
+
+    [AvaloniaFact]
+    public void NestedOcrKeepsBothSourcesButChargesTheBackingOnlyOnce()
+    {
+        var source = new Rect(80, 60, 110, 50);
+        var region = new MangaTranslationRegion("こんにちは", "你好", 80, 60, 110, 50)
+        {
+            SourceRegionIds = [1, 2],
+        };
+        var page = new MangaTranslationResponse(MangaTranslationResponse.CurrentSchemaVersion, 360, 240, [region])
+        {
+            OcrObservations =
+            [
+                new(1, Box(85, 65, 95, 40), 0.88f, "こんに", MangaOcrDirection.Horizontal, MangaOcrReview.None)
+                    { OriginalDetectionIds = [1] },
+                new(2, Box(80, 60, 110, 50), 0.95f, "こんにちは", MangaOcrDirection.Horizontal, MangaOcrReview.None)
+                    { OriginalDetectionIds = [2] },
+            ],
+        };
+        var observations = new HashSet<int>();
+        var detections = new HashSet<int>();
+        ReaderViewModel.GetOverlaySpace(page, region, observations, detections, out _, out var masks);
+        Assert.True(observations.SetEquals([1, 2]));
+        Assert.True(detections.SetEquals([1, 2]));
+        var overlay = new MangaTranslationOverlay(360, 240, [new(source, "你好") { SourceMasks = masks }]);
+        using SKBitmap result = Render(overlay, new Rect(0, 0, 360, 240), [source], default);
+        Assert.Equal(SKColors.White, result.GetPixel(82, 62));
+        Assert.Equal(SKColors.White, result.GetPixel(187, 107));
+        Assert.True(CountInk(result, new PixelRect(80, 60, 110, 50)) > 100);
+    }
+
+    [AvaloniaFact]
+    public void ABoxInsideTheBoundingRectangleButOutsideTheDiamondStillCoversItsOwnText()
+    {
+        var source = new Rect(60, 50, 80, 80);
+        var outer = new MangaTranslationMask(source, [new(100, 50), new(140, 90), new(100, 130), new(60, 90)]);
+        var corner = new MangaTranslationMask(new Rect(62, 52, 8, 8), Box(62, 52, 8, 8));
+        var overlay = new MangaTranslationOverlay(330, 220,
+            [new(source, "译文") { SourceMasks = [outer, corner, outer] }]);
+        using SKBitmap result = Render(overlay, new Rect(0, 0, 330, 220), [source], default);
+        Assert.Equal(SKColors.White, result.GetPixel(65, 55));
+        Assert.Equal(SKColors.White, result.GetPixel(100, 55));
+        Assert.Equal(SKColors.Red, result.GetPixel(137, 127));
+    }
+
+    [AvaloniaFact]
+    public void InclinedOcrPreservesCornersAndDoesNotAbsorbAReviewBoxOutsideThePolygon()
+    {
+        var source = new Rect(60, 50, 80, 80);
+        MangaOcrPoint[] diamond = [new(100, 50), new(140, 90), new(100, 130), new(60, 90)];
+        var mask = new MangaTranslationMask(source, diamond);
+        Assert.False(mask.Contains(new Rect(62, 52, 8, 8)));
+        Assert.True(mask.Contains(new Rect(94, 84, 12, 12)));
+        var overlay = new MangaTranslationOverlay(330, 220, [new(source, "译文") { SourceMasks = [mask] }]);
+        using SKBitmap result = Render(overlay, new Rect(0, 0, 330, 220), [source], default);
+
+        Assert.Equal(SKColors.Red, result.GetPixel(63, 53));
+        Assert.Equal(SKColors.Red, result.GetPixel(137, 127));
+        Assert.Equal(SKColors.White, result.GetPixel(100, 55));
+        Assert.True(CountInk(result, new PixelRect(61, 51, 78, 78)) > 100);
+    }
+
+    [AvaloniaFact]
+    public void TextAcrossADarkGapHasAThinWhiteOutline()
+    {
+        var left = new Rect(62, 70, 12, 76);
+        var right = new Rect(146, 70, 12, 76);
+        var region = new MangaTranslationOverlayRegion(new Rect(62, 70, 96, 76), "你好")
+        {
+            SourceMasks = [new(left, Box(62, 70, 12, 76)), new(right, Box(146, 70, 12, 76))],
+        };
+        var overlay = new MangaTranslationOverlay(230, 220, [region]);
+        using SKBitmap result = Render(overlay, new Rect(0, 0, 230, 220), [left, right], default);
+        int white = 0;
+        for (int y = 76; y < 140; y++)
+        {
+            for (int x = 76; x < 144; x++)
+                if (result.GetPixel(x, y) == SKColors.White) white++;
+        }
+        Assert.True(CountInk(result, new PixelRect(76, 76, 68, 64)) > 100);
+        Assert.InRange(white, 40, 3000);
+        Assert.Equal(SKColors.Navy, result.GetPixel(110, 73));
+    }
+
+    [AvaloniaFact]
+    public void InPlaceFallbackCannotErasePartiallyOverlappingUntranslatedText()
+    {
+        var source = new Rect(58, 64, 78, 68);
+        var protectedText = new Rect(118, 52, 20, 32);
+        var overlay = new MangaTranslationOverlay(260, 210, [new(source, "你好")])
+        {
+            ProtectedImageBounds = [protectedText],
+        };
+        using SKBitmap result = Render(overlay, new Rect(0, 0, 260, 210), [source, protectedText], default);
+
+        Assert.Equal(SKColors.Red, result.GetPixel(129, 72));
+        Assert.Equal(SKColors.Red, result.GetPixel(60, 130));
+        Assert.True(CountInk(result, new PixelRect(60, 65, 74, 65)) > 35);
+    }
+
+    [AvaloniaFact]
+    public void SingleWordInLargeBubbleKeepsOriginalMaskAndLimitsTheInkSize()
+    {
+        var source = new Rect(129, 71, 32, 76);
+        var paper = new Rect(55, 31, 180, 156);
+        var overlay = new MangaTranslationOverlay(300, 220, [new(source, "喂") { SafeTextBounds = paper }]);
+        using SKBitmap result = Render(overlay, new Rect(0, 0, 300, 220), [source], paper);
+
+        Assert.Equal(SKColors.White, result.GetPixel(131, 74));
+        Assert.Equal(SKColors.Pink, result.GetPixel(115, 108));
+        Assert.True(CountInk(result, new PixelRect(120, 84, 50, 50)) > 200);
+        Assert.Equal(0, CountInk(result, new PixelRect(56, 32, 178, 49)));
+        Assert.Equal(0, CountInk(result, new PixelRect(56, 138, 178, 48)));
+    }
+
+    [AvaloniaFact]
+    public void ZoomedBubbleEdgeKeepsOriginalAndFallsBackToACaptionWhenCappedInkIsOffscreen()
+    {
+        var source = new Rect(129, 71, 32, 76);
+        var paper = new Rect(55, 31, 180, 156);
+        var overlay = new MangaTranslationOverlay(300, 220, [new(source, "喂") { SafeTextBounds = paper }]);
+        // 4 倍放大后，原字左侧 24 DIP 仍可见，白底面积低于 7200，但字形中心已在右边界外 40 DIP。
+        var viewport = new Rect(0, 0, 540, 280);
+        using SKBitmap result = Render(overlay, new Rect(0, -296, 1200, 880),
+            [new Rect(516, -12, 128, 304)], new Rect(220, -172, 720, 624), viewport);
+
+        Assert.Equal(SKColors.Red, result.GetPixel(526, 33));
+        Assert.Equal(SKColors.Red, result.GetPixel(526, 245));
+        Assert.True(CountInk(result, new PixelRect(221, 1, 318, 278)) > 35);
+    }
+
     private static MangaOcrPoint[] Box(int x, int y, int width, int height) =>
         [new(x, y), new(x + width, y), new(x + width, y + height), new(x, y + height)];
 
-    private static SKBitmap Render(MangaTranslationOverlay overlay, Rect image, Rect[] original, Rect paper)
+    private static SKBitmap Render(MangaTranslationOverlay overlay, Rect image, Rect[] original, Rect paper,
+        Rect? viewport = null)
     {
-        using var bitmap = new RenderTargetBitmap(new PixelSize((int)image.Width, (int)image.Height), new Vector(96, 96));
+        Rect view = viewport ?? image;
+        using var bitmap = new RenderTargetBitmap(new PixelSize((int)view.Width, (int)view.Height), new Vector(96, 96));
         using (DrawingContext context = bitmap.CreateDrawingContext())
         {
             context.FillRectangle(Brushes.Navy, image);
             context.FillRectangle(Brushes.Pink, paper);
             foreach (Rect region in original) context.FillRectangle(Brushes.Red, region);
-            overlay.Draw(context, image, image);
+            overlay.Draw(context, image, view);
         }
         using var encoded = new MemoryStream();
         bitmap.Save(encoded, PngBitmapEncoderOptions.Default);

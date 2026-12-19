@@ -59,7 +59,7 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
         {
             bool usePrior = restored is not null || CanUsePriorPage(context);
             string request = context.Reader == Guid.Empty ? snapshot :
-                FormattableString.Invariant($"{snapshot}\t{context.Reader:N}\t{context.Page}\t{(usePrior ? 1 : 0)}");
+                FormattableString.Invariant($"{snapshot}\t{context.Reader:N}\t{context.Page}\t{MangaTranslationWorker.PageMode(context, usePrior)}");
             if (context.Reader != Guid.Empty && (!string.IsNullOrEmpty(context.Scene) || restored is not null))
                 request += "\t" + Convert.ToBase64String(Encoding.UTF8.GetBytes(context.Scene ?? ""));
             if (restored is { } saved)
@@ -123,7 +123,7 @@ internal sealed class MangaTranslationConnection : IAsyncDisposable
             _lastDeliveredToken = token;
             _lastDeliveredSummary = context.Reader == Guid.Empty || _resources.Model.IsJmanga
                 ? null : MangaTranslationWorker.BuildPageSummary(response, _resources.Model.SupportsSceneContext);
-            return response;
+            return response with { Recognition = _resources.Recognition };
         }
         if (frame.StartsWith("d ", StringComparison.Ordinal))
         {

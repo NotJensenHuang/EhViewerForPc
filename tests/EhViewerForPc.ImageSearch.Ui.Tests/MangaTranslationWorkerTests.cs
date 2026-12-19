@@ -8,6 +8,138 @@ namespace EhViewerForPc.ImageSearch.Ui.Tests;
 public sealed class MangaTranslationWorkerTests
 {
     [Fact]
+    public void PageCacheSeparatesManualAndAutomaticResultsAndRejectsContextDependentPages()
+    {
+        var image = new ReaderTranslationImage("page.png", 4096, DateTime.UnixEpoch);
+        var resources = new MangaTranslationBackendPaths("native", "models",
+            MangaTranslationModelOption.Find(MangaTranslationModelOption.JMangaId)!, "signature");
+        var manual = new MangaTranslationPageContext(Guid.NewGuid(), 1);
+        var automatic = manual with { Automatic = true };
+        Assert.NotNull(manual.GetCacheKey(image, resources));
+        Assert.NotNull(automatic.GetCacheKey(image, resources));
+        Assert.NotEqual(manual.GetCacheKey(image, resources), automatic.GetCacheKey(image, resources));
+        var delayed = automatic with { DeferPreparation = true };
+        Assert.Equal(automatic.GetCacheKey(image, resources), delayed.GetCacheKey(image, resources));
+        var contextual = resources with { Model = MangaTranslationModelOption.Find(MangaTranslationModelOption.HyMangaId)! };
+        Assert.Null(automatic.GetCacheKey(image, contextual));
+    }
+
+    [Theory]
+    [InlineData("0", false, false, false)]
+    [InlineData("1", true, false, false)]
+    [InlineData("0a", false, true, false)]
+    [InlineData("1a", true, true, false)]
+    [InlineData("0d", false, true, true)]
+    [InlineData("1d", true, true, true)]
+    public void PageModesRoundTrip(string mode, bool prior, bool automatic, bool delayed)
+    {
+        Assert.True(MangaTranslationWorker.TryParsePage($"page.png\t{Guid.NewGuid():N}\t3\t{mode}",
+            out _, out var context, out bool usePrior));
+        Assert.Equal(prior, usePrior);
+        Assert.Equal(automatic, context.Automatic);
+        Assert.Equal(delayed, context.DeferPreparation);
+        Assert.Equal(mode, MangaTranslationWorker.PageMode(context, usePrior));
+    }
+
+    [Theory]
+    [InlineData("学校")]
+    [InlineData("可愛")]
+    [InlineData("我愛羅")]
+    [InlineData("写真的")]
+    [InlineData("大丈夫")]
+    [InlineData("了解")]
+    [InlineData("誰？")]
+    [InlineData("東京駅")]
+    [InlineData("ｱﾘｶﾞﾄｳ")]
+    [InlineData("你好って何？")]
+    public void AutomaticModeKeepsKanaAndAmbiguousKanji(string text) =>
+        Assert.Equal(MangaTranslationRegionReview.None, MangaTranslationSource.Classify(text));
+
+    [Theory]
+    [InlineData("你在做什么？", true)]
+    [InlineData("我爱中国", true)]
+    [InlineData("太好了", true)]
+    [InlineData("好厉害", true)]
+    [InlineData("快点", true)]
+    [InlineData("請問", true)]
+    [InlineData("謝謝", true)]
+    [InlineData("愛麗絲", true)]
+    [InlineData("歡迎光臨", true)]
+    [InlineData("汉化组", true)]
+    [InlineData("漫畫組", true)]
+    [InlineData("翻译", true)]
+    [InlineData("漢化版", true)]
+    [InlineData("｡｢｣､･ｰ", true)]
+    [InlineData("為什麼這樣？", true)]
+    [InlineData("我們回家吧！", true)]
+    [InlineData("第 23 話", false)]
+    [InlineData("123！？…", true)]
+    [InlineData("Hello!", true)]
+    [InlineData("안녕", true)]
+    public void LanguageGateIsOnlyAppliedToAutomaticRequests(string text, bool skip)
+    {
+        var page = new MangaOcrResult(100, 100, [new(5, 5, 30, 50, text)]);
+        int calls = 0;
+        string Translate(string source)
+        {
+            calls++;
+            return "译文";
+        }
+        var result = MangaTranslationWorker.BuildResponse(page, Translate, automatic: true);
+        Assert.Equal(skip, result.Regions[0].SkippedByLanguage);
+        Assert.Equal(skip ? 0 : 1, calls);
+        if (skip) Assert.Empty(MangaTranslationWorker.BuildPageSummary(result, true));
+        MangaTranslationWorker.BuildResponse(page, Translate);
+        Assert.Equal(skip ? 1 : 2, calls);
+    }
+
+    [Fact]
+    public void ManualTranslationDoesNotPassChineseSourceToTheNextPage()
+    {
+        var page = new MangaOcrResult(200, 200,
+            [new(10, 5, 30, 50, "你好吗"), new(60, 5, 30, 50, "こんにちは")]);
+        var result = MangaTranslationWorker.BuildResponse(page, text => text == "你好吗" ? "近况如何" : "你好");
+        Assert.Equal("近况如何", result.Regions[0].TranslatedText);
+        foreach (bool sourceOnly in new[] { false, true })
+        {
+            string summary = MangaTranslationWorker.BuildPageSummary(result, sourceOnly);
+            Assert.DoesNotContain("你好吗", summary);
+            Assert.DoesNotContain("近况如何", summary);
+            Assert.Contains("こんにちは", summary);
+        }
+    }
+
+    [Fact]
+    public void MixedPagePreservesPositionsAndReusesOnlyContextFreeTranslation()
+    {
+        Assert.True(MangaTranslationWorker.TryParsePage($"page.png\t{Guid.NewGuid():N}\t3\t1a",
+            out _, out var context, out bool prior));
+        Assert.True(prior);
+        Assert.True(context.Automatic);
+        var page = new MangaOcrResult(200, 200,
+            [new(10, 5, 30, 50, "你好吗"), new(60, 5, 30, 50, "こんにちは"), new(110, 5, 30, 50, "こんにちは")]);
+        int calls = 0;
+        var result = MangaTranslationWorker.BuildResponse(page, _ =>
+        {
+            calls++;
+            return "你好";
+        }, MangaTranslationModelOption.Find(MangaTranslationModelOption.JMangaId), automatic: context.Automatic);
+        Assert.Equal(1, calls);
+        Assert.Equal(MangaTranslationRegionReview.AlreadyChinese, result.Regions[0].Review);
+        Assert.Equal([10, 60, 110], result.Regions.Select(region => region.X).ToArray());
+        Assert.Equal(["", "你好", "你好"], result.Regions.Select(region => region.TranslatedText).ToArray());
+        int contextCalls = 0;
+        MangaTranslationWorker.BuildResponse(page, null, translateInContext: (_, i, reviewed) =>
+        {
+            var (reference, _) = MangaTranslationWorker.GetPageContext(page.Regions, i, reviewed, "", true, null, true);
+            Assert.DoesNotContain("你好吗", reference);
+            contextCalls++;
+            return "你好";
+        }, automatic: true);
+        Assert.Equal(2, contextCalls);
+    }
+
+    [Fact]
     public void WorkerArgumentsAreOpaqueToTheNormalApplication()
     {
         var options = StartupOptions.Parse([MangaTranslationWorker.Invocation, "--ui-smoke", "--data-dir", "wrong"]);

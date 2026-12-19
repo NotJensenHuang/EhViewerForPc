@@ -36,7 +36,7 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
 
     public async Task<string> InstallAsync(string models, CancellationToken token, MangaTranslationModelOption? model = null)
     {
-        Asset[] assets = GetAssets(model).ToArray();
+        Asset[] assets = GetAssets(model, MangaOcrModel.Current).ToArray();
         long total = assets.Sum(static asset => asset.Bytes);
         long completed = 0;
         var signature = new StringBuilder();
@@ -130,11 +130,27 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
         return true;
     }
 
-    public static string? GetModelSignature(string directory, MangaTranslationModelOption? model = null)
+    internal static async Task<bool> VerifyMangaOcrAsync(string directory, CancellationToken token)
+    {
+        // 仅验证已在本机的两份漫画 OCR 权重，不走下载、离线缓存或译者的准备流程。
+        foreach (Asset asset in Manifest.Value)
+        {
+            if (asset.Group != MangaOcrModel.Manga.Id) continue;
+            token.ThrowIfCancellationRequested();
+            string file = Path.Combine(directory, asset.Name);
+            if (!MangaTranslationBackendService.IsLocalFile(file, asset.Bytes))
+                throw new IOException("本地漫画识别模型暂不可读或文件已变化。");
+            if (!await MatchesHashAsync(file, asset, token).ConfigureAwait(false)) return false;
+        }
+        return true;
+    }
+
+    public static string? GetModelSignature(string directory, MangaTranslationModelOption? model = null,
+        MangaOcrModel? recognition = null)
     {
         if (!MangaTranslationBackendService.IsLocalDirectory(directory)) return null;
         var signature = new StringBuilder();
-        foreach (Asset asset in GetAssets(model))
+        foreach (Asset asset in GetAssets(model, recognition ?? MangaOcrModel.Current))
         {
             if (!TryAppendModelSignature(signature, Path.Combine(directory, asset.Name), asset))
                 return null;
@@ -409,19 +425,23 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
         finally { networkTimeout.CancelAfter(Timeout.InfiniteTimeSpan); }
     }
 
-    private static async Task<bool> MatchesAsync(string file, Asset asset, CancellationToken token)
+    private static Task<bool> MatchesAsync(string file, Asset asset, CancellationToken token) =>
+        MangaTranslationBackendService.IsLocalFile(file, asset.Bytes)
+            ? MatchesHashAsync(file, asset, token)
+            : Task.FromResult(false);
+
+    private static async Task<bool> MatchesHashAsync(string file, Asset asset, CancellationToken token)
     {
-        if (!MangaTranslationBackendService.IsLocalFile(file, asset.Bytes)) return false;
         await using FileStream input = new(file, FileMode.Open, FileAccess.Read, FileShare.Read, CopyBufferSize, true);
         byte[] actual = await SHA256.HashDataAsync(input, token).ConfigureAwait(false);
         return actual.AsSpan().SequenceEqual(asset.Hash);
     }
 
-    private static IEnumerable<Asset> GetAssets(MangaTranslationModelOption? model)
+    private static IEnumerable<Asset> GetAssets(MangaTranslationModelOption? model, MangaOcrModel ocr)
     {
         foreach (Asset asset in Manifest.Value)
         {
-            if (asset.Group == "model" || asset.Group == model?.Id)
+            if (asset.Group == "model" || asset.Group == ocr.Id || asset.Group == model?.Id)
                 yield return asset;
         }
     }
@@ -436,9 +456,9 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
         {
             if (line.Length == 0 || line[0] == '#') continue;
             string[] fields = line.Split('\t');
-            if (fields.Length < 5 || (fields[0] is not ("model" or BubbleAssetGroup) && MangaTranslationModelOption.FindForEvaluation(fields[0]) is null) ||
-                !IsAssetPath(fields[0], fields[1]) ||
-                !long.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out long bytes) || bytes <= 0)
+            if (fields.Length < 5 ||
+                !long.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out long bytes) || bytes <= 0 ||
+                !IsAssetPath(fields[0], fields[1], bytes))
                 throw new InvalidDataException("内置翻译资源清单无效。");
             assets.Add(new Asset(fields[0], fields[1], bytes, Convert.FromHexString(fields[3]),
                 fields.Skip(4).Select(static value => new Uri(value)).ToArray()));
@@ -449,7 +469,9 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
                 assets.Count(asset => asset.Group == model.Id) != (model.IsJmanga ? 9 : 1))
                 throw new InvalidDataException("内置翻译模型清单与可选模型不一致。");
         }
-        if (assets.Count(asset => asset.Group == "model") != 3)
+        if (assets.Count(asset => asset.Group == "model") != 1 ||
+            assets.Count(asset => asset.Group == MangaOcrModel.Official.Id) != 2 ||
+            assets.Count(asset => asset.Group == MangaOcrModel.Manga.Id) != 2)
             throw new InvalidDataException("内置文字识别资源清单不完整。");
         if (assets.Count(asset => asset.Group == BubbleAssetGroup) != 1)
             throw new InvalidDataException("内置泡外拟声词过滤资源清单无效。");
@@ -458,14 +480,13 @@ internal sealed class MangaTranslationAssetInstaller(string? cache, IProgress<Ma
         return assets.ToArray();
     }
 
-    private static bool IsAssetPath(string group, string name)
+    private static bool IsAssetPath(string group, string name, long bytes)
     {
         if (group == BubbleAssetGroup) return name == BubbleModelName;
-        if (group == "model")
-        {
-            return name is "manga-det-v6.onnx" or "paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF.gguf"
-                or "paddleocr-vl-1.8/PaddleOCR-VL-1.8-GGUF-mmproj.gguf";
-        }
+        if (group == "model") return name == MangaOcr.DetectorFileName;
+        if (group == MangaOcrModel.Official.Id) return MangaOcrModel.Official.Matches(name, bytes);
+        if (group == MangaOcrModel.Manga.Id) return MangaOcrModel.Manga.Matches(name, bytes);
+        if (MangaTranslationModelOption.FindForEvaluation(group) is null) return false;
 
         if (group == MangaTranslationModelOption.JMangaId)
         {

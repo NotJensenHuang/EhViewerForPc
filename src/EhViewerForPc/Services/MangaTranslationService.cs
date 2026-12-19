@@ -34,9 +34,13 @@ internal readonly record struct ReaderTranslationImage(string Path, long Length,
     }
 }
 
-internal readonly record struct MangaTranslationPageContext(Guid Reader, int Page, string? Scene = null)
+internal readonly record struct MangaTranslationPageContext(Guid Reader, int Page, string? Scene = null, bool Automatic = false)
 {
     internal const int MaximumSceneLength = 160;
+    internal bool DeferPreparation { get; init; }
+
+    internal MangaTranslationService.PageCacheKey? GetCacheKey(ReaderTranslationImage image, MangaTranslationBackendPaths resources) =>
+        resources.Model.IsJmanga || Reader == Guid.Empty ? new(image, resources, Automatic) : null;
 }
 
 internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decoder, LogService log,
@@ -57,8 +61,9 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
     private MangaTranslationConnection? _worker;
     private Guid _workerReader;
 
-    private sealed record CachedPage(ReaderTranslationImage Image, MangaTranslationBackendPaths Resources,
-        MangaTranslationResponse Result);
+    // 手动可强制翻译非日语区块；两种模式的结果都不能越过另一种模式的判定。
+    internal readonly record struct PageCacheKey(ReaderTranslationImage Image, MangaTranslationBackendPaths Resources, bool Automatic);
+    private sealed record CachedPage(PageCacheKey Key, MangaTranslationResponse Result);
 
     public Task<MangaTranslationResponse> TranslateAsync(ReaderTranslationImage image, CancellationToken token,
         MangaTranslationPageContext context = default, bool retryGpu = false)
@@ -117,7 +122,8 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         {
             if (!MangaTranslationBackendService.HasNativeLibraries())
                 throw new MangaTranslationException(MangaTranslationBackendService.MissingNativeLibrariesMessage, requiresSetup: true);
-            resources = backend.Resolve(preferences.ModelDirectory, preferences.Model) ??
+            resources = await backend.ResolveForTranslationAsync(preferences.ModelDirectory, preferences.Model, token)
+                .ConfigureAwait(false) ??
                 throw new MangaTranslationException("本地翻译模型尚未就绪，请在漫画翻译设置中下载或校验。", requiresSetup: true);
         }
         catch (MangaTranslationException)
@@ -135,7 +141,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         }
 
         // JManga 单气泡结果不依赖会话语境，可按源图和模型版本复用。
-        bool cacheable = resources.Model.IsJmanga || context.Reader == Guid.Empty;
+        PageCacheKey? key = context.GetCacheKey(image, resources);
         string inputRoot = Path.GetFullPath(Path.Combine(paths.MangaTranslationDirectory, "input"));
         if (!IsLocalInputDirectory(inputRoot))
         {
@@ -147,10 +153,10 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
         bool createdJobDirectory = false;
         try
         {
-            for (LinkedListNode<CachedPage>? item = cacheable && !retryGpu ? _cachedPages.First : null; item is not null; item = item.Next)
+            for (LinkedListNode<CachedPage>? item = key.HasValue && !retryGpu ? _cachedPages.First : null; item is not null; item = item.Next)
             {
                 CachedPage cached = item.Value;
-                if (cached.Image != image || cached.Resources != resources) continue;
+                if (cached.Key != key) continue;
                 using FileStream source = OpenCurrentSource(image);
                 token.ThrowIfCancellationRequested();
                 _cachedPages.Remove(item);
@@ -174,13 +180,11 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
             MangaTranslationResponse result = await RunWorkerAsync(snapshot, width, height, resources, context, restored, token)
                 .ConfigureAwait(false);
 
-            if (cacheable && (result.Regions.Length > 0 ||
-                    Array.Exists(result.OcrObservations, static observation => observation.IsOutsideBubbleSoundEffect)) &&
-                Array.TrueForAll(result.Execution, static stage => stage.Fallback is null) &&
-                Array.TrueForAll(result.Regions, static region => region.Review == MangaTranslationRegionReview.None) &&
+            if (key is { } cacheKey && Array.TrueForAll(result.Execution, static stage => stage.Fallback is null) &&
+                Array.TrueForAll(result.Regions, static region => region.Review == MangaTranslationRegionReview.None || region.SkippedByLanguage) &&
                 !Array.Exists(result.OcrObservations, static observation => observation.RequiresReview))
             {
-                _cachedPages.AddFirst(new CachedPage(image, resources, result));
+                _cachedPages.AddFirst(new CachedPage(cacheKey, result));
                 if (_cachedPages.Count > CachedPages) _cachedPages.RemoveLast();
             }
             return result;
@@ -488,6 +492,8 @@ internal enum MangaTranslationRegionReview
     Duplicate,
     SourceLanguageResidue,
     SymbolOnly,
+    AlreadyChinese,
+    NonJapanese,
 }
 
 internal sealed record MangaTranslationRegion(string SourceText, string TranslatedText,
@@ -495,6 +501,9 @@ internal sealed record MangaTranslationRegion(string SourceText, string Translat
 {
     public int Id { get; init; }
     public MangaTranslationRegionReview Review { get; init; }
+
+    [JsonIgnore]
+    internal bool SkippedByLanguage => Review is MangaTranslationRegionReview.AlreadyChinese or MangaTranslationRegionReview.NonJapanese;
     public string? RejectedOutput { get; init; }
     public MangaTranslationContextSources ContextSources { get; init; }
 
@@ -535,6 +544,9 @@ internal sealed record MangaTranslationResponse(int SchemaVersion, int Width, in
 
     [JsonIgnore]
     public bool FromCache { get; init; }
+
+    [JsonIgnore]
+    internal MangaOcrModel Recognition { get; init; } = MangaOcrModel.Current;
 
     public MangaOcrDetection[] RawDetections { get; init; } = [];
     public MangaOcrObservation[] OcrObservations { get; init; } = [];

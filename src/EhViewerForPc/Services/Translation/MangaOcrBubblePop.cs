@@ -12,7 +12,7 @@ internal static partial class MangaOcr
         private const int PixelCount = ModelWidth * ModelHeight;
 
         internal static BubbleRegionEvidence[] FindEvidence(MangaOcrOrt.Session session, ImagePixels image,
-            List<MangaOcrRegion> regions, bool checkAllBackgrounds, CancellationToken token)
+            List<MangaOcrRegion> regions, CancellationToken token)
         {
             int imageWidth = image.Width;
             int imageHeight = image.Height;
@@ -39,7 +39,7 @@ internal static partial class MangaOcr
                 }
 
                 return session.RunGrayscaleImage(input, ModelWidth, ModelHeight,
-                    (logits, shape) => ReadEvidence(logits, shape, placement, regions, imageWidth, imageHeight, checkAllBackgrounds, token), token);
+                    (logits, shape) => ReadEvidence(logits, shape, placement, regions, imageWidth, imageHeight, token), token);
             }
             finally { ArrayPool<float>.Shared.Return(buffer); }
         }
@@ -47,7 +47,7 @@ internal static partial class MangaOcr
         private static float Normalize(int gray) => (gray / 255f - 0.449f) / 0.226f;
 
         private static BubbleRegionEvidence[] ReadEvidence(ReadOnlySpan<float> logits, ReadOnlySpan<long> shape, Bounds placement,
-            List<MangaOcrRegion> regions, int imageWidth, int imageHeight, bool checkAllBackgrounds, CancellationToken token)
+            List<MangaOcrRegion> regions, int imageWidth, int imageHeight, CancellationToken token)
         {
             if (shape is not [1, ModelHeight, ModelWidth, 3] || logits.Length != PixelCount * 3)
                 throw new InvalidOperationException("气泡模型输出张量尺寸不符。");
@@ -97,7 +97,7 @@ internal static partial class MangaOcr
                 for (int i = 0; i < regions.Count; i++)
                 {
                     MangaOcrRegion region = regions[i];
-                    bool checkSound = checkAllBackgrounds || IsClearSoundEffect(region.Text);
+                    bool checkSound = IsClearSoundEffect(region.Text);
                     int? instance = MatchRegion(labels, accepted, logits, placement, region, imageWidth, imageHeight,
                         checkSound, out bool possibleBubble);
                     bool clearBackground = instance is null && accepted.Count > 0 && checkSound &&

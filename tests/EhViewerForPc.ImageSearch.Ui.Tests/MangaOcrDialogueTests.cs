@@ -32,6 +32,40 @@ public sealed class MangaOcrDialogueTests
     }
 
     [Theory]
+    [InlineData(true, "你早啊")]
+    [InlineData(false, "你早啊")]
+    [InlineData(false, "Hello!")]
+    [InlineData(true, "안녕하세요")]
+    public void BilingualDialogueKeepsOtherLanguagesSeparate(bool vertical, string text)
+    {
+        const int size = 140;
+        byte[] pixels = new byte[size * size * 4];
+        pixels.AsSpan().Fill(255);
+        var japanese = vertical ? new MangaOcrRegion(68, 20, 20, 65, "おはよう") : new MangaOcrRegion(20, 46, 95, 21, "おはよう");
+        var other = vertical ? new MangaOcrRegion(46, 22, 21, 95, text) : new MangaOcrRegion(24, 68, 87, 20, text);
+
+        var regions = MangaOcr.ArrangeDialogue([other with { BubbleInstanceId = 1 }, japanese with { BubbleInstanceId = 1 }],
+            pixels, size, size, size * 4, TestContext.Current.CancellationToken);
+
+        Assert.Equal(new[] { "おはよう", text }, regions.Select(static region => region.Text));
+    }
+
+    [Theory]
+    [InlineData("123")]
+    [InlineData("……！")]
+    public void NumericOrPunctuationLineCannotBridgeTwoLanguages(string fragment)
+    {
+        const int size = 140;
+        byte[] pixels = new byte[size * size * 4];
+        pixels.AsSpan().Fill(255);
+        var regions = MangaOcr.ArrangeDialogue(
+            [new(20, 20, 95, 20, "おはよう"), new(20, 42, 95, 20, fragment), new(20, 64, 95, 20, "Hello!")],
+            pixels, size, size, size * 4, TestContext.Current.CancellationToken);
+
+        Assert.Equal(new[] { "おはよう\n" + fragment, "Hello!" }, regions.Select(static region => region.Text));
+    }
+
+    [Theory]
     [InlineData(true, -1)]
     [InlineData(true, 67)]
     [InlineData(true, 71)]

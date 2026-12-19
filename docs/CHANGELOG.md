@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2026-12-19 漫画自动翻译按区判断语言并改进原位排版
+
+- `MangaTranslationSource.cs`、`MangaOcrGeometry.cs`、`ReaderViewModel.Translation.cs` 分开处理混排对白，自动跳过疑似中文和无日语线索的区块，保留原因并允许手动重试。
+- `MangaOcr.cs`、`PaddleOcrVlRecognizer.cs` 清理注音标记，中止持续循环的识别输出并标为待复核，根据文字框和语言提示调整 JManga 预热时机。
+- `MangaOcr.Furigana.cs`、`MangaOcrGeometry.cs` 根据位置和文字归并归属明确的平假名注音与嵌套重复框，保留识别来源和归属不明的小字。
+- `MangaTranslationWorker.cs`、`MangaTranslationService.cs` 复用 JManga 同页重复推理，隔离手动和自动缓存，避免跨页语境误用。
+- `MangaTranslationMask.cs`、`MangaTranslationOverlay.cs` 按四边形遮盖原字，避免重复计算嵌套遮罩面积，限制字号，增加细白描边并避让未译文字。
+- `MangaOcrModel.cs`、`MangaTranslationAssetInstaller.cs`、`backend-assets.tsv`、`MangaTranslationSettingsPage.axaml` 默认使用漫画微调 Q8 OCR，支持显式指定官方版。
+- `MangaTranslationBackendService.cs` 升级时保留有效的官方版回执，可离线校验本地 Q8 后切换。选择依据和局限见[真实页对照](漫画Q8与官方模型真实对照-2026-12-19.md)。
+- `tools/translation/Measure-AutoTranslation.py` 增加合成漫画页常驻与冷启动工作进程耗时对比。
+- `tools/translation/ocr-benchmark/measure_subregions.py` 生成注音和重复框合成页并对 OCR 输出评分。
+
 ## 2026-12-12 修复侧栏导航无法点击
 
 - `MainWindow.axaml` 将侧栏背景移出底部账号栏，避免无背景或选用自定义图片时透明账号栏撑满窗口拦截点击。

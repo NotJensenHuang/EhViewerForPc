@@ -45,6 +45,7 @@ internal static class MangaTranslationWorker
         start.Environment.Remove("GGML_VK_VISIBLE_DEVICES");
         start.Environment.Remove(DeviceRecoveryVariable);
         start.Environment.Remove(SerialPreparationVariable);
+        start.Environment[MangaOcrModel.EnvironmentKey] = resources.Recognition.Id;
         if (persistent && !allowConcurrentPreparation)
             start.Environment[SerialPreparationVariable] = "1";
         if (persistent && recoverOnCpu is { Count: > 0 })
@@ -224,6 +225,11 @@ internal static class MangaTranslationWorker
         }
     }
 
+    // 第四列控制前页语境（0/1）和语言策略。无后缀为手动，a 为自动，d 为自动且延后预热。
+    internal static string PageMode(MangaTranslationPageContext context, bool usePrior) =>
+        !context.Automatic ? (usePrior ? "1" : "0") :
+        context.DeferPreparation ? (usePrior ? "1d" : "0d") : (usePrior ? "1a" : "0a");
+
     internal static bool TryParsePage(string line, out string page, out MangaTranslationPageContext context, out bool usePriorPage) =>
         TryParsePage(line, out page, out context, out usePriorPage, out _);
 
@@ -236,7 +242,7 @@ internal static class MangaTranslationWorker
         usePriorPage = false;
         restoredSummary = null;
         if (request.Length == 1) return true;
-        if (request.Length is not (4 or 5 or 6) || request[3] is not ("0" or "1") ||
+        if (request.Length is not (4 or 5 or 6) || request[3] is not ("0" or "1" or "0a" or "1a" or "0d" or "1d") ||
             !Guid.TryParseExact(request[1], "N", out Guid scope) || scope == Guid.Empty ||
             !int.TryParse(request[2], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out int number) || number < 1) return false;
@@ -253,7 +259,7 @@ internal static class MangaTranslationWorker
         }
         if (request.Length == 6)
         {
-            if (request[3] != "1" || number <= 1 || request[5].Length > 2048) return false;
+            if (request[3][0] != '1' || number <= 1 || request[5].Length > 2048) return false;
             Span<byte> summaryBytes = stackalloc byte[1536];
             if (!Convert.TryFromBase64String(request[5], summaryBytes, out int length)) return false;
             try { restoredSummary = PipeEncoding.GetString(summaryBytes[..length]); }
@@ -261,8 +267,11 @@ internal static class MangaTranslationWorker
             if (restoredSummary.Length > MaxReferenceCharacters || string.IsNullOrWhiteSpace(restoredSummary))
                 return false;
         }
-        context = new MangaTranslationPageContext(scope, number, scene);
-        usePriorPage = request[3] == "1";
+        context = new MangaTranslationPageContext(scope, number, scene, request[3].Length == 2)
+        {
+            DeferPreparation = request[3].EndsWith('d'),
+        };
+        usePriorPage = request[3][0] == '1';
         return true;
     }
 
@@ -310,7 +319,7 @@ internal static class MangaTranslationWorker
                     execution.ReportConcurrentPreparation();
                 else if (_preparation is not null && _jManga.Session is null && _jManga.CanTryGpu)
                     prepareTranslation = () => _preparation.Start(token, execution.ReportConcurrentPreparation);
-                ocr = _ocr.Read(image, execution, token, prepareTranslation);
+                ocr = _ocr.Read(image, execution, token, prepareTranslation, context.DeferPreparation);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -341,7 +350,7 @@ internal static class MangaTranslationWorker
                         {
                             MarkTranslationReady();
                             return translator.Translate(text, token);
-                        }, token), model);
+                        }, token), model, automatic: context.Automatic);
                 }
                 else
                 {
@@ -351,7 +360,7 @@ internal static class MangaTranslationWorker
                     response = BuildResponse(ocr, null, model, (text, index, reviewed) =>
                     {
                         (string reference, MangaTranslationContextSources sources) = GetPageContext(ocr.Regions, index,
-                            reviewed, previous, model.SupportsSceneContext, context.Scene);
+                            reviewed, previous, model.SupportsSceneContext, context.Scene, context.Automatic);
                         try
                         {
                             string output = _translator.Run(execution,
@@ -370,7 +379,7 @@ internal static class MangaTranslationWorker
                             regionContext[index] = sources;
                             throw;
                         }
-                    });
+                    }, context.Automatic);
                     if (regionContext is not null)
                     {
                         MangaTranslationContextSources pageContext = MangaTranslationContextSources.None;
@@ -386,7 +395,7 @@ internal static class MangaTranslationWorker
 
                 token.ThrowIfCancellationRequested();
                 response = response with { Execution = execution.Snapshot() };
-                RememberPage(context, response, usePriorPage, restoredSummary);
+                if (!model.IsJmanga) RememberPage(context, response, usePriorPage, restoredSummary);
                 if (_timings)
                 {
                     long translationDone = Stopwatch.GetTimestamp();
@@ -445,7 +454,8 @@ internal static class MangaTranslationWorker
     }
 
     internal static (string, MangaTranslationContextSources) GetPageContext(IReadOnlyList<MangaOcrRegion> regions, int index,
-        IReadOnlyList<MangaTranslationRegion> reviewed, string previousPage, bool sourceOnly, string? scene)
+        IReadOnlyList<MangaTranslationRegion> reviewed, string previousPage, bool sourceOnly, string? scene,
+        bool automatic = false)
     {
         var text = new StringBuilder(512);
         MangaTranslationContextSources sources = MangaTranslationContextSources.None;
@@ -463,7 +473,8 @@ internal static class MangaTranslationWorker
         int last = Math.Min(regions.Count - 1, index + 2);
         for (int i = first; i <= last; i++)
         {
-            if (i == index || (sourceOnly && !HasReferenceText(regions[i].Text))) continue;
+            if (i == index || (sourceOnly && !HasReferenceText(regions[i].Text)) ||
+                (automatic && MangaTranslationSource.Classify(regions[i].Text) != MangaTranslationRegionReview.None)) continue;
             sources |= MangaTranslationContextSources.NearbyDialogue;
             text.Append(sourceOnly ? (i < index ? "本页前方对白：" : "本页后方对白：") : (i < index ? "Before: " : "After: "))
                 .Append(PrefixWithoutSplittingSurrogates(regions[i].Text, 160));
@@ -477,7 +488,9 @@ internal static class MangaTranslationWorker
     internal static string BuildPageSummary(MangaTranslationResponse response, bool sourceOnly)
     {
         var text = new StringBuilder(480);
-        IEnumerable<MangaTranslationRegion> regions = response.Regions;
+        // 手动强制翻译的中文区块也不能成为下一页自动翻译的日语语境。
+        IEnumerable<MangaTranslationRegion> regions = response.Regions.Where(static region =>
+            !region.SkippedByLanguage && MangaTranslationSource.Classify(region.SourceText) == MangaTranslationRegionReview.None);
         if (sourceOnly) regions = regions.Where(static region => HasReferenceText(region.SourceText));
         foreach (MangaTranslationRegion region in regions.TakeLast(3))
         {
@@ -512,8 +525,15 @@ internal static class MangaTranslationWorker
 
     internal static MangaTranslationResponse BuildResponse(MangaOcrResult ocr, Func<string, string>? translate,
         MangaTranslationModelOption? model = null,
-        Func<string, int, IReadOnlyList<MangaTranslationRegion>, string>? translateInContext = null)
+        Func<string, int, IReadOnlyList<MangaTranslationRegion>, string>? translateInContext = null,
+        bool automatic = false)
     {
+        // JManga 的输入不含前后文。仅复用本页相同原文的推理，逐框保留位置、复核与分句恢复。
+        if (model?.IsJmanga == true && translate is { } infer && translateInContext is null && ocr.Regions.Count > 1)
+        {
+            var outputs = new Dictionary<string, string>(StringComparer.Ordinal);
+            translate = text => outputs.TryGetValue(text, out string? output) ? output : outputs[text] = infer(text);
+        }
         var regions = new MangaTranslationRegion[ocr.Regions.Count];
         var translatedSources = new Dictionary<string, int>(StringComparer.Ordinal);
         var ambiguousOutputs = new HashSet<string>(StringComparer.Ordinal);
@@ -522,9 +542,11 @@ internal static class MangaTranslationWorker
             MangaOcrRegion region = ocr.Regions[i];
             string original = region.Text.Trim();
             string translated = "";
-            MangaTranslationRegionReview review = MangaTranslationRegionReview.None;
+            MangaTranslationRegionReview review = automatic
+                ? MangaTranslationSource.Classify(original) : MangaTranslationRegionReview.None;
             string? rejectedOutput = null;
-            if (original.Length > 0 && (translate is not null || translateInContext is not null))
+            if (review == MangaTranslationRegionReview.None && original.Length > 0 &&
+                (translate is not null || translateInContext is not null))
             {
                 try { translated = (translateInContext?.Invoke(original, i, regions) ?? translate!(original)).Trim(); }
                 catch (MangaTranslationRegionLimitException ex) { rejectedOutput = ex.PartialTranslation; }

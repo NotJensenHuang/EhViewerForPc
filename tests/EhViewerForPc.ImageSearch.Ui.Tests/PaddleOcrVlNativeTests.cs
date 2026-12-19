@@ -34,6 +34,29 @@ public sealed class PaddleOcrVlNativeTests
         Assert.Null(LlamaNative.ClassifyVulkanError("error loading model: unknown model architecture", "Vulkan0"));
     }
 
+    [Theory]
+    [InlineData("  今日は…\nそうかな？  ", "今日は…\nそうかな？")]
+    [InlineData("本当<rt>ほんとう</rt>に\n大丈夫<rt>だいじょうぶ</rt>?", "本当に\n大丈夫?")]
+    [InlineData("<ruby><rb>僕</rb><rp>(</rp><rt>ぼく</rt><rp>)</rp></ruby>と<ruby>君<rt>きみ</rt></ruby>", "僕と君")]
+    [InlineData("彼<rt>かれ</rt>と<3", "彼と<3")]
+    [InlineData("東京<rt>とうきょう…", "東京<rt>とうきょう…")]
+    [InlineData("<rt>ふりがな</rt>", "")]
+    public void RubyReadingsDoNotPolluteDialogue(string input, string expected) =>
+        Assert.Equal(expected, MangaOcr.StripRubyAnnotations(input));
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(8)]
+    public void RepetitionGuardKeepsShortCriesButStopsSustainedTokenLoops(int period)
+    {
+        int[] tokens = Enumerable.Range(0, 128).Select(index => index % period).ToArray();
+        Assert.False(PaddleOcrVlRecognizer.HasRepetitionLoop(tokens.AsSpan(0, 32)));
+        Assert.True(PaddleOcrVlRecognizer.HasRepetitionLoop(tokens));
+        tokens[^3] = 999;
+        Assert.False(PaddleOcrVlRecognizer.HasRepetitionLoop(tokens));
+    }
+
     [Fact]
     public void MissingModelIsReportedBeforeLoadingNativeRuntime()
     {
@@ -72,7 +95,7 @@ public sealed class PaddleOcrVlNativeTests
         // 290 × 40 的 05-01 合成框，紧密 RGB，由 OCR 基准样本转换。
         byte[] rgb = File.ReadAllBytes(Path.Combine(root!, "05-01.rgb"));
         using var recognizer = new PaddleOcrVlRecognizer(
-            Path.Combine(root!, "paddleocr-vl-1.8"), Path.Combine(root!, "prepared-native"),
+            Path.Combine(root!, MangaOcrModel.Current.DirectoryName), Path.Combine(root!, "prepared-native"),
             useGpu, CancellationToken.None);
         Assert.Equal(useGpu ? "Vulkan" : "CPU", recognizer.Provider);
         if (useGpu) Assert.False(string.IsNullOrWhiteSpace(recognizer.GpuName));
@@ -101,7 +124,7 @@ public sealed class PaddleOcrVlNativeTests
         var option = MangaTranslationModelOption.Find(MangaTranslationModelOption.HyMangaId)!;
         Assert.SkipUnless(File.Exists(Path.Combine(root!, option.FileName)), "测试目录没有已校验的 Hy-MT2 GGUF。");
 
-        string ocrModel = Path.Combine(root!, "paddleocr-vl-1.8");
+        string ocrModel = Path.Combine(root!, MangaOcrModel.Current.DirectoryName);
         string runtime = Path.Combine(root!, "prepared-native");
         byte[] rgb = File.ReadAllBytes(Path.Combine(root!, "05-01.rgb"));
         CancellationToken token = TestContext.Current.CancellationToken;

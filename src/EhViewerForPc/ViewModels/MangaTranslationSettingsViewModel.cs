@@ -56,6 +56,10 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
 
     public IReadOnlyList<MangaTranslationModelOption> Models => MangaTranslationModelOption.Choices;
 
+    public string RecognitionDescription => MangaOcrModel.Current == MangaOcrModel.Manga
+        ? "两个翻译模型共用 PaddleOCR-VL 1.8 漫画微调 Q8（约 1.38 GB）。已校验的翻译权重可以继续使用。"
+        : "两个翻译模型共用 PaddleOCR-VL 1.8 识别资源（约 1.82 GB）。已下载并通过校验的翻译权重可以继续使用。";
+
     public MangaTranslationModelOption? SelectedModel
     {
         get => _selectedModel;
@@ -195,7 +199,9 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
                 string directory = _backend.GetModelDirectory(configured);
                 EnsureOutsideLibrary(directory, protectedRoots);
                 bool native = MangaTranslationBackendService.HasNativeLibraries();
-                return (Directory: directory, Native: native, Ready: native && _backend.IsReady(configured, model),
+                var recognition = native ? _backend.Resolve(configured, model)?.Recognition : null;
+                return (Directory: directory, Native: native, Ready: recognition == MangaOcrModel.Current,
+                    UsingOfficial: recognition == MangaOcrModel.Official && MangaOcrModel.Current == MangaOcrModel.Manga,
                     Bubble: MangaTranslationAssetInstaller.GetBubbleModelStatus(directory));
             }, _lifetime.Token);
             if (_disposed) return;
@@ -214,8 +220,9 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             SetBubbleModelStatus(result.Bubble);
             SetRetryLabel(false);
             OperationStatus = model is null ? "请先选择一个本地翻译候选模型。" :
+                result.UsingOfficial ? "当前使用已校验的官方版。可以在此准备漫画 Q8，已有完整文件时首次翻译会在本机校验后切换。" :
                 result.Ready ? "本地资源已就绪，可以在阅读器翻译本页。" : result.Native
-                ? "请准备 PaddleOCR-VL 1.8 与所选翻译模型。已通过校验的文件会复用。"
+                ? $"请准备 {MangaOcrModel.Current.Name} 与所选翻译模型。已通过校验的文件会复用。"
                 : MangaTranslationBackendService.MissingNativeLibrariesMessage;
         }
         catch (OperationCanceledException) when (_disposed) { }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using SkiaSharp;
 
 namespace EhViewerForPc.Services;
@@ -10,7 +11,6 @@ internal static partial class MangaOcr
     private const int MaxInputBytes = 160 * 1024 * 1024;
 
     internal const string DetectorFileName = "manga-det-v6.onnx";
-    internal const string RecognitionModelDirectory = "paddleocr-vl-1.8";
 
     internal sealed class Engine(string modelDirectory, string runtimeDirectory, bool useGpu = true,
         IReadOnlyDictionary<MangaInferenceStage, MangaGpuFailure>? recoverOnCpu = null) : IDisposable
@@ -28,7 +28,7 @@ internal static partial class MangaOcr
         private bool _checkedBubbleModel;
 
         internal MangaOcrResult Read(string imagePath, MangaPageExecution execution, CancellationToken token,
-            Action? prepareTranslation = null)
+            Action? prepareTranslation = null, bool deferPreparation = false)
         {
             token.ThrowIfCancellationRequested();
             using SKBitmap bitmap = DecodeImage(imagePath);
@@ -38,45 +38,39 @@ internal static partial class MangaOcr
             double scale = Math.Min(1.0, (double)MaxDetectionDimension / Math.Max(width, height));
             int inputWidth = Math.Max(32, (int)Math.Round(width * scale / 32) * 32);
             int inputHeight = Math.Max(32, (int)Math.Round(height * scale / 32) * 32);
-            float[] data = PrepareDetection(pixels, inputWidth, inputHeight, token);
-            var (boxes, rawDetections) = _detector.Run(execution,
-                gpu => OrtOcrSession.Open(runtimeDirectory, Path.Combine(modelDirectory, DetectorFileName), gpu),
-                detector => detector.Session.Run(data, inputWidth, inputHeight,
-                    (probability, shape) => DetectBoxes(probability, shape, width, height, token), token), token);
+            int length = 3 * inputWidth * inputHeight;
+            float[] data = ArrayPool<float>.Shared.Rent(length);
+            List<Quad> boxes;
+            MangaOcrDetection[] rawDetections;
+            try
+            {
+                PrepareDetection(pixels, data.AsSpan(0, length), inputWidth, inputHeight, token);
+                (boxes, rawDetections) = _detector.Run(execution,
+                    gpu => OrtOcrSession.Open(runtimeDirectory, Path.Combine(modelDirectory, DetectorFileName), gpu),
+                    detector => detector.Session.Run(data.AsSpan(0, length), inputWidth, inputHeight,
+                        (probability, shape) => DetectBoxes(probability, shape, width, height, token), token), token);
+            }
+            finally { ArrayPool<float>.Shared.Return(data); }
+
             if (boxes.Count == 0)
                 return new MangaOcrResult(width, height, []) { RawDetections = rawDetections };
 
-            BubbleRegionEvidence[]? earlyEvidence = null;
-            var regions = new List<MangaOcrRegion>(boxes.Count);
-            if (prepareTranslation is not null)
+            // 普通对白的冷启动与首框识别重叠。语言提示明确、低置信或疑似大字音效时先看实际读数。
+            if (prepareTranslation is not null && !deferPreparation)
             {
-                if (GetBubbleModelPath() is null) PrepareForRegularFrames();
-                else
+                foreach (Quad box in boxes)
                 {
-                    // 按页保留气泡证据。定位规则决定仍需翻译的高置信文字框，可以提前启动冷译者。
-                    for (int i = 0; i < boxes.Count; i++)
-                        if (MakeRegion(boxes[i], i + 1, "") is { } candidate) regions.Add(candidate);
-
-                    if (regions.Count > 0 && ReadBubbleEvidence(bitmap, regions, execution, checkAllBackgrounds: true, token) is { } layout)
-                    {
-                        earlyEvidence = new BubbleRegionEvidence[boxes.Count];
-                        bool hasRetainedCandidate = false;
-                        for (int i = 0; i < regions.Count; i++)
-                        {
-                            int index = regions[i].SourceRegionIds[0] - 1;
-                            earlyEvidence[index] = layout[i];
-                            hasRetainedCandidate |= !layout[i].ClearBackground && boxes[index].Confidence >= 0.70 &&
-                                (layout[i].Instance.HasValue || layout[i].PossibleBubble || !CouldBeLargeSound(boxes[index]));
-                        }
-                        if (hasRetainedCandidate) PrepareTranslation();
-                    }
-                    else if (_bubbleModelPath is null) PrepareForRegularFrames();
-                    regions.Clear();
+                    if (box.Confidence < 0.70f || (box.ComponentIds is null &&
+                        IsLargeDisplayText(rawDetections[box.DetectionId - 1].Polygon, width, height))) continue;
+                    prepareTranslation();
+                    prepareTranslation = null;
+                    break;
                 }
             }
 
+            var regions = new List<MangaOcrRegion>(boxes.Count);
             var openRecognizer = (bool gpu) => new PaddleOcrVlRecognizer(
-                Path.Combine(modelDirectory, RecognitionModelDirectory), runtimeDirectory, gpu, token);
+                Path.Combine(modelDirectory, MangaOcrModel.Current.DirectoryName), runtimeDirectory, gpu, token);
             var observations = new MangaOcrObservation[boxes.Count];
             for (int i = 0; i < boxes.Count; i++)
             {
@@ -86,7 +80,7 @@ internal static partial class MangaOcr
                 PaddleOcrVlReading reading = _recognizer.Run(execution, openRecognizer,
                     recognizer => recognizer.Recognize(crop.Rgb, crop.Width, crop.Height, token), token);
                 token.ThrowIfCancellationRequested();
-                string text = reading.Text.Trim();
+                string text = StripRubyAnnotations(reading.Text);
                 MangaOcrReview review = reading.Truncated ? MangaOcrReview.Truncated
                     : text.Length == 0 ? MangaOcrReview.NoText : MangaOcrReview.None;
                 observations[i] = new MangaOcrObservation(i + 1,
@@ -97,14 +91,18 @@ internal static partial class MangaOcr
                 };
                 if (review != MangaOcrReview.None || MakeRegion(box, i + 1, text) is not { } region) continue;
                 regions.Add(region);
-                if (prepareTranslation is not null && !IsClearSoundEffect(text)) PrepareTranslation();
+                // 即便语言标签过时，也能与剩余裁块并行准备译者。
+                if (prepareTranslation is not null && MangaTranslationSource.Classify(text) == MangaTranslationRegionReview.None &&
+                    !IsClearSoundEffect(text))
+                {
+                    prepareTranslation();
+                    prepareTranslation = null;
+                }
             }
             token.ThrowIfCancellationRequested();
             if (regions.Count > 1 || regions.Count == 1 && IsClearSoundEffect(regions[0].Text))
             {
-                var evidence = earlyEvidence is { } layout
-                    ? regions.Select(region => layout[region.SourceRegionIds[0] - 1]).ToArray()
-                    : ReadBubbleEvidence(bitmap, regions, execution, checkAllBackgrounds: false, token);
+                var evidence = ReadBubbleEvidence(bitmap, regions, execution, token);
                 ApplyBubbleObservations(bitmap.GetPixelSpan(), width, height, bitmap.RowBytes,
                     regions, observations, rawDetections, evidence, token);
             }
@@ -114,21 +112,6 @@ internal static partial class MangaOcr
                 RawDetections = rawDetections,
                 Observations = observations,
             };
-
-            bool CouldBeLargeSound(Quad box) => box is { ComponentIds: null, Confidence: >= 0.8f } &&
-                IsLargeDisplayText(rawDetections[box.DetectionId - 1].Polygon, width, height);
-
-            void PrepareForRegularFrames()
-            {
-                // 若只检测到可能完全跳过的大字，等候认字，避免为纯音效页加载译者。
-                if (boxes.Any(box => !CouldBeLargeSound(box))) PrepareTranslation();
-            }
-
-            void PrepareTranslation()
-            {
-                prepareTranslation?.Invoke();
-                prepareTranslation = null;
-            }
 
             MangaOcrRegion? MakeRegion(Quad box, int id, string text)
             {
@@ -154,7 +137,7 @@ internal static partial class MangaOcr
         }
 
         private BubbleRegionEvidence[]? ReadBubbleEvidence(SKBitmap bitmap, List<MangaOcrRegion> regions,
-            MangaPageExecution execution, bool checkAllBackgrounds, CancellationToken token)
+            MangaPageExecution execution, CancellationToken token)
         {
             if (GetBubbleModelPath() is not { } modelPath) return null;
 
@@ -164,7 +147,7 @@ internal static partial class MangaOcr
                     gpu => OrtOcrSession.Open(runtimeDirectory, modelPath, gpu),
                     model => BubblePop.FindEvidence(model.Session,
                         new ImagePixels(bitmap.GetPixelSpan(), bitmap.Width, bitmap.Height, bitmap.RowBytes, 4),
-                        regions, checkAllBackgrounds, token), token);
+                        regions, token), token);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
                 DllNotFoundException or MangaTranslationException)
@@ -249,6 +232,47 @@ internal static partial class MangaOcr
         {
             throw new InvalidDataException("无法读取本地翻译的输入快照。", ex);
         }
+    }
+
+    // 只去除 OCR 返回的注音标记。保留正文、原有换行及普通尖括号，遇到残缺标记不吞后文。
+    internal static string StripRubyAnnotations(string text)
+    {
+        if (!text.Contains("<rt>", StringComparison.Ordinal)) return text.Trim();
+
+        var plain = new System.Text.StringBuilder(text.Length);
+        ReadOnlySpan<char> rest = text;
+        while (!rest.IsEmpty)
+        {
+            int open = rest.IndexOf('<');
+            if (open < 0)
+            {
+                plain.Append(rest);
+                break;
+            }
+            plain.Append(rest[..open]);
+            rest = rest[open..];
+            int close = rest.IndexOf('>');
+            if (close < 0)
+            {
+                plain.Append(rest);
+                break;
+            }
+            ReadOnlySpan<char> tag = rest[..(close + 1)];
+            rest = rest[(close + 1)..];
+            if (tag is "<ruby>" or "</ruby>" or "<rb>" or "</rb>") continue;
+            if (tag is "<rt>" or "<rp>")
+            {
+                ReadOnlySpan<char> endTag = tag is "<rt>" ? "</rt>" : "</rp>";
+                int next = rest.IndexOf('<');
+                if (next >= 0 && rest[next..].StartsWith(endTag, StringComparison.Ordinal))
+                {
+                    rest = rest[(next + endTag.Length)..];
+                    continue;
+                }
+            }
+            plain.Append(tag);
+        }
+        return plain.ToString().Trim();
     }
 
     private static MangaOcrDirection GetDirection(Quad box, Crop crop)

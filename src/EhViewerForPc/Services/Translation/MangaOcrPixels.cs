@@ -76,10 +76,10 @@ internal static partial class MangaOcr
 
     private static byte ToByte(float value) => (byte)Math.Clamp(MathF.Round(value), 0, 255);
 
-    private static float[] PrepareDetection(ImagePixels image, int width, int height, CancellationToken token)
+    private static void PrepareDetection(ImagePixels image, Span<float> data, int width, int height, CancellationToken token)
     {
         int plane = width * height;
-        float[] data = new float[3 * plane];
+        bool originalSize = width == image.Width && height == image.Height;
         float xScale = (float)image.Width / width;
         float yScale = (float)image.Height / height;
         for (int y = 0; y < height; y++)
@@ -87,14 +87,13 @@ internal static partial class MangaOcr
             token.ThrowIfCancellationRequested();
             for (int x = 0; x < width; x++)
             {
-                Bgr pixel = image.Average(x * xScale, y * yScale, (x + 1) * xScale, (y + 1) * yScale);
+                Bgr pixel = originalSize ? image.Get(x, y) : image.Average(x * xScale, y * yScale, (x + 1) * xScale, (y + 1) * yScale);
                 int index = y * width + x;
                 data[index] = (ToByte(pixel.B) / 255f - 0.485f) / 0.229f;
                 data[plane + index] = (ToByte(pixel.G) / 255f - 0.456f) / 0.224f;
                 data[2 * plane + index] = (ToByte(pixel.R) / 255f - 0.406f) / 0.225f;
             }
         }
-        return data;
     }
 
     private static Crop CropRegion(ImagePixels image, Quad box, CancellationToken token)
