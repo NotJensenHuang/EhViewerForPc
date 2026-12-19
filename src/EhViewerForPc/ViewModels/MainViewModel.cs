@@ -1069,7 +1069,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public async Task ReloadSourcesAsync()
     {
         await StopScanAsync();
-        _services.TrySaveSettings(out _);
         ShowWelcome = false;
         await LoadLibraryAsync(forceRefresh: false);
     }

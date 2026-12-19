@@ -11,6 +11,114 @@ internal static partial class MangaOcr
 
     private readonly record struct BubbleInteriors(MangaOcrLayoutBounds Wide, MangaOcrLayoutBounds? Balanced);
 
+    // 旁白和页脚的纸底可能连到页边。它只提供排版余量，不能作为闭合气泡参与识别、分组或语言判断。
+    private static MangaOcrPaper? MeasureOpenPaper(ImagePixels image, MangaOcrRegion region)
+    {
+        int thickness = Math.Min(region.Width, region.Height);
+        if (thickness < 3 || (long)region.Width * region.Height > MaximumBubbleSearchPixels) return null;
+        // 先用至多 32×32 个原框采样找浅灰主色。允许黑色文字，拒绝彩色或多种浅色混杂的底图。
+        Span<int> shades = stackalloc int[256 - BubblePaperBrightness];
+        shades.Clear();
+        int stepX = (region.Width + 31) / 32;
+        int stepY = (region.Height + 31) / 32;
+        int samples = 0;
+        int light = 0;
+        int peak = 0;
+        int left = region.X, right = left + region.Width;
+        int top = region.Y, bottom = top + region.Height;
+        for (int y = top + stepY / 2; y < bottom; y += stepY)
+        {
+            for (int x = left + stepX / 2; x < right; x += stepX)
+            {
+                samples++;
+                Bgr pixel = image.Get(x, y);
+                if (!IsNeutral(pixel)) return null;
+                int shade = pixel.Gray - BubblePaperBrightness;
+                if (shade < 0) continue;
+                light++;
+                if (++shades[shade] > shades[peak]) peak = shade;
+            }
+        }
+        if (light < samples * 0.55) return null;
+        int uniform = 0;
+        for (int i = Math.Max(0, peak - 12); i <= Math.Min(shades.Length - 1, peak + 12); i++)
+            uniform += shades[i];
+        if (uniform < light * 0.72) return null;
+        byte gray = (byte)(BubblePaperBrightness + peak);
+
+        // 逐边检查每个新像素，遇到图线、彩色像素或下一排小字即停止。每区最多检查 32768 个外缘像素。
+        const int maximum = 48;
+        int limit = Math.Min(Math.Min(thickness, maximum),
+            32_768 / (2 * (region.Width + region.Height + 2 * maximum)));
+        List<MangaOcrLayoutBounds>? obstacles = null;
+        bool horizontal = region.Width >= region.Height;
+        if (horizontal)
+        {
+            Expand(image, ref top, ref bottom, left, right, true, gray, limit);
+            Expand(image, ref left, ref right, top, bottom, false, gray, limit);
+        }
+        else
+        {
+            Expand(image, ref left, ref right, top, bottom, false, gray, limit);
+            Expand(image, ref top, ref bottom, left, right, true, gray, limit);
+        }
+        return new MangaOcrPaper(new MangaOcrLayoutBounds(left, top, right - left, bottom - top), gray)
+        {
+            Obstacles = obstacles?.ToArray(),
+        };
+
+        static bool IsNeutral(Bgr p) =>
+            Math.Max(p.B, Math.Max(p.G, p.R)) - Math.Min(p.B, Math.Min(p.G, p.R)) <= 10;
+
+        void Expand(ImagePixels image, ref int begin, ref int end, int from, int to,
+            bool row, byte gray, int limit)
+        {
+            int before = 0, after = 0;
+            int extent = row ? image.Height : image.Width;
+            while (before < limit && begin - before > 0 &&
+                Clear(image, begin - before - 1, from, to, row, gray)) before++;
+            while (after < limit && end + after < extent &&
+                Clear(image, end + after, from, to, row, gray)) after++;
+            // 页边单侧空白不能把标题推到上一格插画或下一段说明。
+            int cap = Math.Min(before, after) + limit / 3;
+            begin -= Math.Min(cap, before);
+            end += Math.Min(cap, after);
+        }
+
+        bool Clear(ImagePixels image, int offset, int from, int to, bool row, byte gray)
+        {
+            int deviation = 0;
+            bool clear = true;
+            int run = 0, longest = 0, first = from;
+            for (int i = from; i < to; i++)
+            {
+                Bgr p = row ? image.Get(i, offset) : image.Get(offset, i);
+                int delta = Math.Abs(p.Gray - gray);
+                bool colored = !IsNeutral(p);
+                if (colored || delta > 14) clear = false;
+                if (colored || delta >= 64)
+                {
+                    if (++run > longest)
+                    {
+                        longest = run;
+                        first = i - run + 1;
+                    }
+                }
+                else run = 0;
+                deviation += delta * delta;
+            }
+            // 纸底有轻微色阶变化就停止原位扩排。只有连续彩线或深色长线才限制标签，
+            // 避免将分散的标点、灰白交界或气泡边缘的短弧连接成整条禁排线。
+            if (longest >= 6 && longest * 3 >= to - from)
+            {
+                (obstacles ??= new(4)).Add(row
+                    ? new MangaOcrLayoutBounds(first, offset, longest, 1)
+                    : new MangaOcrLayoutBounds(offset, first, 1, longest));
+            }
+            return clear && deviation <= (to - from) * 36;
+        }
+    }
+
     private static bool InSameClosedBubble(ImagePixels image, MangaOcrRegion right, MangaOcrRegion left,
         int thickness, int seedX, int seedY, CancellationToken token)
     {

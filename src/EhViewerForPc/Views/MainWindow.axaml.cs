@@ -186,7 +186,7 @@ public partial class MainWindow : Window
                 return new DownloadsPage();
             case SettingsViewModel:
                 _settingsPage = new SettingsPage();
-                _settingsPage.SettingsApplied += OnSettingsApplied;
+                _settingsPage.DownloadDirectoryChanged += OnDownloadDirectoryChanged;
                 _settingsPage.WebLoginRequested += OnWebLoginRequested;
                 _settingsPage.MangaTranslationSettingsRequested += OnMangaTranslationSettingsRequested;
                 _settingsPage.RescanRequested += OnLibraryRescanRequested;
@@ -197,24 +197,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task OnSettingsApplied(bool sourcesChanged)
+    private async Task OnDownloadDirectoryChanged()
     {
-        if (_shell is null) return;
-        App.ApplyTheme(AppServices.Current.Settings.Theme);
-        if (sourcesChanged)
-        {
-            if (_shell.Settings.LastMovedRoot is { } oldRoot)
-                await _shell.Library.ReloadAfterRelocationAsync(oldRoot, AppServices.Current.Downloads.RootPath);
-            else if (_shell.Settings.PreviousDownloadRoot is { } previous)
-                await _shell.Library.ReloadAfterRelocationAsync(previous, AppServices.Current.Downloads.RootPath, movedFiles: false);
-            else await _shell.Library.ReloadSourcesAsync();
-        }
-        else
-        {
-            _shell.Library.ApplyFilter();
-        }
-
-        _shell.RaiseAccount();
+        if (_shell?.Settings.PreviousDownloadRoot is not { } previous) return;
+        await _shell.Library.ReloadAfterRelocationAsync(previous, AppServices.Current.Downloads.RootPath,
+            movedFiles: _shell.Settings.LastMovedRoot is not null);
     }
 
     private void OnWebLoginRequested(object? sender, EventArgs e)
@@ -238,6 +225,8 @@ public partial class MainWindow : Window
 
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
+        _shell?.Settings.FlushPendingEdits();
+        _shell?.MangaTranslationSettings.CommitDirectory();
         if (BackgroundCloseHandler?.Invoke(e) == true)
         {
             SaveWindowState();

@@ -4,6 +4,35 @@ namespace EhViewerForPc.ImageSearch.Ui.Tests;
 
 public sealed class MangaOcrDialogueTests
 {
+    [Fact]
+    public void OpenPaperStopsAtFaintRulesAndColorAndRejectsAColoredSource()
+    {
+        const int size = 150;
+        var area = new MangaOcrRegion(30, 62, 90, 12, "明日は晴れ");
+        byte[] pixels = new byte[size * size * 4];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels.AsSpan(i, 3).Fill(230);
+            pixels[i + 3] = 255;
+        }
+        for (int x = 0; x < size; x++)
+        {
+            pixels.AsSpan((58 * size + x) * 4, 3).Fill(215);
+            pixels[(77 * size + x) * 4] = 250;
+        }
+        var paper = Assert.IsType<MangaOcrPaper>(Measure().Paper);
+        Assert.Equal(230, paper.Gray);
+        Assert.Equal(59, paper.Bounds.Y);
+        Assert.Equal(77, paper.Bounds.Y + paper.Bounds.Height);
+        for (int y = 62; y < 74; y++)
+        for (int x = 30; x < 120; x++)
+            pixels[(y * size + x) * 4] = 210;
+        Assert.Null(Measure().Paper);
+
+        MangaOcrRegion Measure() => Assert.Single(MangaOcr.ArrangeDialogue([area], pixels, size, size,
+            size * 4, TestContext.Current.CancellationToken));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

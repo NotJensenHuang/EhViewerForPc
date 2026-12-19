@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Input.Platform;
@@ -14,11 +15,22 @@ public partial class SettingsPage : UserControl
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        AddHandler(LostFocusEvent, OnEditorLostFocus, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnEditorKeyDown, handledEventsToo: true);
         Unloaded += OnUnloaded;
     }
 
-    /// <summary>Raised after "保存全部设置"; the shell reloads sources and theme.</summary>
-    public event Func<bool, Task>? SettingsApplied;
+    public event Func<Task>? DownloadDirectoryChanged;
+
+    private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (e.Source is TextBox or Slider) _hooked?.FlushPendingEdits();
+    }
+
+    private void OnEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && e.Source is TextBox { AcceptsReturn: false }) _hooked?.FlushPendingEdits();
+    }
 
     /// <summary>Raised by the "网页登录" button; the shell owns the login window.</summary>
     public event EventHandler? WebLoginRequested;
@@ -44,6 +56,7 @@ public partial class SettingsPage : UserControl
     {
         if (_hooked != null)
         {
+            _hooked.FlushPendingEdits();
             _hooked.ShowCookieNotice = false;
             _hooked.ConfirmResetQuota = false;
         }
@@ -162,10 +175,10 @@ public partial class SettingsPage : UserControl
         if (DataContext is SettingsViewModel viewModel) viewModel.ClearCaches();
     }
 
-    private async void OnApplyAll(object? sender, RoutedEventArgs e)
+    private async void OnChangeDownloadDirectory(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not SettingsViewModel viewModel) return;
-        await viewModel.ApplyAsync(changed => SettingsApplied?.Invoke(changed) ?? Task.CompletedTask);
+        await viewModel.ChangeDownloadDirectoryAsync(DownloadDirectoryChanged);
     }
 
     private async void OnPickDownloadRoot(object? sender, RoutedEventArgs e)

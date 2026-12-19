@@ -86,7 +86,7 @@ public sealed partial class SettingsViewModel
                 var key = (rule.Target, rule.Text, rule.Include);
                 if (!rules.Add(key) || !edits.Add(key)) continue;
                 settings.Online.Filters.Add(rule);
-                Filters.Add(new FilterRuleViewModel(rule.Clone()));
+                AddFilterRow(rule);
                 imported++;
             }
             OnPropertyChanged(nameof(HasFilters));

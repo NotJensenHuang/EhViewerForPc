@@ -15,6 +15,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     private CancellationTokenSource? _installation;
     private Task? _cancelCallbacks;
     private bool _disposed;
+    private int _checkRevision;
     private bool _nativeLibrariesAvailable = true;
     private string _modelDirectory;
     private string _savedDirectory;
@@ -72,7 +73,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
             _services.SaveTranslationModel(value);
             IsReady = false;
             OperationStatus = "正在检查所选模型…";
-            _ = CheckDirectoryAsync(_services.Settings.MangaTranslationModelDirectory, save: false, preserveInput: true);
+            _ = CheckResourcesAsync();
         }
     }
 
@@ -98,11 +99,10 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
 
     public bool HasDirectoryError => DirectoryError.Length != 0;
     public bool HasUnsavedDirectory => !PathIdentity.Comparer.Equals(ModelDirectory.Trim(), _savedDirectory);
-    public bool CanEditDirectory => !_disposed && !IsBusy;
-    public bool CanSaveDirectory => CanEditDirectory && HasUnsavedDirectory;
+    public bool CanEditDirectory => !_disposed && !IsInstalling;
     public bool CanSelectModel => CanEditDirectory && Models.Count > 0;
-    public bool CanInstall => SelectedModel is not null && CanEditDirectory && _nativeLibrariesAvailable && !HasUnsavedDirectory && !HasDirectoryError;
-    public bool CanCheckResources => CanEditDirectory && !HasUnsavedDirectory;
+    public bool CanInstall => SelectedModel is not null && CanEditDirectory && !IsBusy && _nativeLibrariesAvailable && !HasUnsavedDirectory && !HasDirectoryError;
+    public bool CanCheckResources => CanEditDirectory && !IsBusy && !HasUnsavedDirectory;
     public bool RequiresNonCommercialLicense => SelectedModel?.IsJmanga == true;
     public bool CanCancel => IsInstalling && !_isCancelling;
     public string InstallLabel => RequiresNonCommercialLicense && !IsReady
@@ -132,7 +132,9 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
         get => _isInstalling;
         private set
         {
-            if (SetProperty(ref _isInstalling, value)) OnPropertyChanged(nameof(CanCancel));
+            if (!SetProperty(ref _isInstalling, value)) return;
+            OnPropertyChanged(nameof(CanCancel));
+            UpdateActions();
         }
     }
 
@@ -160,23 +162,43 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     public bool IsProgressIndeterminate => Progress < 0;
 
     [RelayCommand]
-    internal Task CheckResourcesAsync() => CanCheckResources
-        ? CheckDirectoryAsync(_services.Settings.MangaTranslationModelDirectory, save: false)
+    internal Task CheckResourcesAsync() => CanEditDirectory && !HasUnsavedDirectory
+        ? CheckDirectoryAsync(_services.Settings.MangaTranslationModelDirectory)
         : Task.CompletedTask;
 
     [RelayCommand]
-    private Task SaveDirectoryAsync() => CanSaveDirectory
-        ? CheckDirectoryAsync(ModelDirectory.Trim(), save: true)
-        : Task.CompletedTask;
+    private Task RestoreDefaultDirectoryAsync() => ApplyDirectoryAsync("");
 
-    [RelayCommand]
-    private Task RestoreDefaultDirectoryAsync() => CanEditDirectory
-        ? CheckDirectoryAsync("", save: true)
-        : Task.CompletedTask;
+    internal Task PickDirectoryAsync(string path) => ApplyDirectoryAsync(path);
 
-    internal Task PickDirectoryAsync(string path) => CanEditDirectory
-        ? CheckDirectoryAsync(path, save: true)
-        : Task.CompletedTask;
+    internal void CommitDirectory()
+    {
+        if (HasUnsavedDirectory) _ = ApplyDirectoryAsync(ModelDirectory.Trim());
+    }
+
+    // 在退出前只校验本机路径与目录边界，不必等待模型与气泡资源的检查。
+    private Task ApplyDirectoryAsync(string configured, bool checkResources = true)
+    {
+        if (!CanEditDirectory) return Task.CompletedTask;
+        ModelDirectory = configured;
+        try
+        {
+            string directory = _backend.GetModelDirectory(configured);
+            EnsureOutsideLibrary(directory, SnapshotProtectedRoots());
+            _services.SaveMangaTranslationModelDirectory(configured.Length == 0 ? "" : directory);
+            _savedDirectory = directory;
+            ModelDirectory = directory;
+            DirectoryError = "";
+            UpdateActions();
+            if (checkResources) return CheckResourcesAsync();
+        }
+        catch (MangaTranslationException ex) { DirectoryError = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            DirectoryError = "无法使用该模型目录，请检查路径和访问权限。";
+        }
+        return Task.CompletedTask;
+    }
 
     internal void ReportDirectoryPickerFailure()
     {
@@ -185,11 +207,11 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
         UpdateActions();
     }
 
-    private async Task CheckDirectoryAsync(string configured, bool save, bool preserveInput = false)
+    private async Task CheckDirectoryAsync(string configured)
     {
+        int revision = ++_checkRevision;
         IsBusy = true;
         DirectoryError = "";
-        if (save && configured.Length > 0) ModelDirectory = configured;
         var model = SelectedModel;
         string[] protectedRoots = SnapshotProtectedRoots();
         try
@@ -200,21 +222,12 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
                 EnsureOutsideLibrary(directory, protectedRoots);
                 bool native = MangaTranslationBackendService.HasNativeLibraries();
                 var recognition = native ? _backend.Resolve(configured, model)?.Recognition : null;
-                return (Directory: directory, Native: native, Ready: recognition == MangaOcrModel.Current,
+                return (Native: native, Ready: recognition == MangaOcrModel.Current,
                     UsingOfficial: recognition == MangaOcrModel.Official && MangaOcrModel.Current == MangaOcrModel.Manga,
                     Bubble: MangaTranslationAssetInstaller.GetBubbleModelStatus(directory));
             }, _lifetime.Token);
-            if (_disposed) return;
+            if (_disposed || revision != _checkRevision) return;
 
-            if (save)
-            {
-                EnsureOutsideLibrary(result.Directory, SnapshotProtectedRoots());
-                _services.SaveMangaTranslationModelDirectory(configured.Length == 0 ? "" : result.Directory);
-            }
-
-            bool restoreSavedDirectory = !preserveInput || !HasUnsavedDirectory;
-            _savedDirectory = result.Directory;
-            if (restoreSavedDirectory) ModelDirectory = result.Directory;
             _nativeLibrariesAvailable = result.Native;
             IsReady = result.Ready;
             SetBubbleModelStatus(result.Bubble);
@@ -228,15 +241,15 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
         catch (OperationCanceledException) when (_disposed) { }
         catch (MangaTranslationException ex)
         {
-            if (!_disposed) DirectoryError = ex.Message;
+            if (!_disposed && revision == _checkRevision && !HasUnsavedDirectory) DirectoryError = ex.Message;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
-            if (!_disposed) DirectoryError = "无法使用该模型目录，请检查路径和访问权限。";
+            if (!_disposed && revision == _checkRevision && !HasUnsavedDirectory) DirectoryError = "无法使用该模型目录，请检查路径和访问权限。";
         }
         finally
         {
-            if (!_disposed) IsBusy = false;
+            if (!_disposed && revision == _checkRevision) IsBusy = false;
         }
     }
 
@@ -374,7 +387,6 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasUnsavedDirectory));
         OnPropertyChanged(nameof(CanEditDirectory));
-        OnPropertyChanged(nameof(CanSaveDirectory));
         OnPropertyChanged(nameof(CanSelectModel));
         OnPropertyChanged(nameof(CanInstall));
         OnPropertyChanged(nameof(CanCheckResources));
@@ -383,6 +395,7 @@ public sealed partial class MangaTranslationSettingsViewModel : ObservableObject
     public void Dispose()
     {
         if (_disposed) return;
+        if (HasUnsavedDirectory) _ = ApplyDirectoryAsync(ModelDirectory.Trim(), checkResources: false);
         _disposed = true;
         _ = CancelLifetimeAsync();
     }

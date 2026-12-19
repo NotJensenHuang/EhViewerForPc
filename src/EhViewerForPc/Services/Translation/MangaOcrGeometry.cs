@@ -349,6 +349,8 @@ internal static partial class MangaOcr
             MangaOcrRegion region = result[i];
             if (MeasureBubbleInterior(source, region, token) is { } interiors)
                 result[i] = region with { BubbleInterior = interiors.Wide, BalancedBubbleInterior = interiors.Balanced };
+            else if (MeasureOpenPaper(source, region) is { } paper)
+                result[i] = region with { Paper = paper };
         }
 
         result.Sort(static (first, second) => first.Y == second.Y ? second.X.CompareTo(first.X) : first.Y.CompareTo(second.Y));
@@ -378,11 +380,13 @@ internal static partial class MangaOcr
         else
             candidates.Sort(static (first, second) => CenterY(first).CompareTo(CenterY(second)));
 
+        MarkParallelText(candidates, vertical, token);
+
         // 用书写方向上的最近邻组成一条链。页内排序时穿插的音效不会截断对话。
         // 同一气泡中的双语对照应分开。数字和标点可以附着到对白，但不能借它们跨语言合并。
         var languages = new MangaTranslationRegionReview?[candidates.Count];
         for (int i = 0; i < candidates.Count; i++)
-            languages[i] = DialogueLanguage(candidates[i].Text);
+            languages[i] = DialogueLanguage(candidates[i]);
         int[] next = new int[candidates.Count];
         int[] previous = new int[candidates.Count];
         Array.Fill(next, -1);
@@ -430,9 +434,10 @@ internal static partial class MangaOcr
         }
     }
 
-    private static MangaTranslationRegionReview? DialogueLanguage(string text)
+    private static MangaTranslationRegionReview? DialogueLanguage(MangaOcrRegion region)
     {
-        MangaTranslationRegionReview language = MangaTranslationSource.Classify(text);
+        string text = region.Text;
+        MangaTranslationRegionReview language = MangaTranslationSource.Classify(text, parallelText: region.ParallelText);
         if (language != MangaTranslationRegionReview.NonJapanese) return language;
         foreach (Rune rune in text.EnumerateRunes())
             if (Rune.IsLetter(rune) && rune.Value is not ('ー' or 'ｰ')) return language;
@@ -527,6 +532,7 @@ internal static partial class MangaOcr
         int bottom = 0;
         var ids = new List<int>();
         var text = new StringBuilder();
+        var parallelText = MangaParallelText.None;
         for (int i = start; i >= 0; i = next[i])
         {
             MangaOcrRegion region = regions[i];
@@ -536,8 +542,10 @@ internal static partial class MangaOcr
             bottom = Math.Max(bottom, region.Y + region.Height);
             if (!vertical && i != start) text.Append('\n');
             text.Append(region.Text);
+            if (region.ParallelText != MangaParallelText.None) parallelText = region.ParallelText;
             ids.AddRange(region.SourceRegionIds);
         }
-        return new MangaOcrRegion(x, y, right - x, bottom - y, text.ToString()) { SourceRegionIds = ids.ToArray() };
+        return new MangaOcrRegion(x, y, right - x, bottom - y, text.ToString())
+            { SourceRegionIds = ids.ToArray(), ParallelText = parallelText };
     }
 }

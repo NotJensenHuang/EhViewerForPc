@@ -294,7 +294,7 @@ internal sealed class MangaTranslationService(AppPaths paths, ImageDecoder decod
 
         bool valid = Array.TrueForAll(result.Regions, region => region?.SourceText is not null && region.TranslatedText is not null &&
             region.HasValidBounds(width, height) && region.HasValidBubbleInterior(width, height) &&
-            HasValidContextSources(region.ContextSources) && Enum.IsDefined(region.Review) &&
+            HasValidContextSources(region.ContextSources) && Enum.IsDefined(region.Review) && Enum.IsDefined(region.ParallelText) &&
             region.RejectedOutput is null or { Length: <= 512 });
         if (!valid || result.OcrObservations is not { Length: <= 120 } || result.RawDetections is not { Length: <= 120 } ||
             !HasValidExecution(result))
@@ -501,6 +501,8 @@ internal sealed record MangaTranslationRegion(string SourceText, string Translat
 {
     public int Id { get; init; }
     public MangaTranslationRegionReview Review { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public MangaParallelText ParallelText { get; init; }
 
     [JsonIgnore]
     internal bool SkippedByLanguage => Review is MangaTranslationRegionReview.AlreadyChinese or MangaTranslationRegionReview.NonJapanese;
@@ -510,6 +512,8 @@ internal sealed record MangaTranslationRegion(string SourceText, string Translat
     public int[] SourceRegionIds { get; init; } = [];
     public MangaOcrLayoutBounds? BubbleInterior { get; init; }
     public MangaOcrLayoutBounds? BalancedBubbleInterior { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MangaOcrPaper? Paper { get; init; }
 
     public bool HasValidBounds(int imageWidth, int imageHeight) =>
         X >= 0 && Y >= 0 && Width > 0 && Height > 0 && X <= imageWidth && Y <= imageHeight &&
@@ -517,7 +521,24 @@ internal sealed record MangaTranslationRegion(string SourceText, string Translat
 
     internal bool HasValidBubbleInterior(int imageWidth, int imageHeight) =>
         IsValidInterior(BubbleInterior, imageWidth, imageHeight) &&
-        IsValidInterior(BalancedBubbleInterior, imageWidth, imageHeight);
+        IsValidInterior(BalancedBubbleInterior, imageWidth, imageHeight) &&
+        (Paper is null || (Paper is { Gray: >= 195, Bounds: { } paper } &&
+            IsValidInterior(paper, imageWidth, imageHeight) &&
+            paper.X <= X && paper.Y <= Y && paper.X + paper.Width >= X + Width &&
+            paper.Y + paper.Height >= Y + Height && ValidPaperObstacles(Paper.Obstacles, imageWidth, imageHeight)));
+
+    private static bool ValidPaperObstacles(MangaOcrLayoutBounds[]? obstacles, int imageWidth, int imageHeight)
+    {
+        if (obstacles is null) return true;
+        if (obstacles.Length > 4) return false;
+        foreach (var line in obstacles)
+        {
+            if (line is not { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } ||
+                (line.Width != 1 && line.Height != 1) ||
+                line.X > imageWidth - line.Width || line.Y > imageHeight - line.Height) return false;
+        }
+        return true;
+    }
 
     private bool IsValidInterior(MangaOcrLayoutBounds? candidate, int imageWidth, int imageHeight) =>
         candidate is not { } inset ||

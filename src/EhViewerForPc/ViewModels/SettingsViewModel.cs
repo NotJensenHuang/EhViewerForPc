@@ -37,11 +37,7 @@ public sealed class SourceRowViewModel : ObservableObject
     public bool Enabled
     {
         get => _enabled;
-        set
-        {
-            if (!SetProperty(ref _enabled, value)) return;
-
-        }
+        set => SetProperty(ref _enabled, value);
     }
 }
 
@@ -52,16 +48,19 @@ public sealed partial class FilterRuleViewModel : ObservableObject
 
     public FilterRuleViewModel(FilterRule rule)
     {
-        _rule = rule;
+        SavedRule = rule;
+        _rule = rule.Clone();
     }
 
     public FilterRule Rule => _rule;
+    internal FilterRule SavedRule { get; }
 
     public string Text
     {
         get => _rule.Text;
         set
         {
+            value ??= "";
             if (_rule.Text == value) return;
             _rule.Text = value;
             OnPropertyChanged();
@@ -133,7 +132,7 @@ public sealed partial class FavoriteSlotRowViewModel : ObservableObject
     public string Name
     {
         get => _name;
-        set => SetProperty(ref _name, value);
+        set => SetProperty(ref _name, value ?? "");
     }
 }
 
@@ -149,11 +148,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private int _imageSearchProbeIndex = 1;
     private bool _imageSearchAutoUpdate = true;
 
-    /// <summary>Gets or sets the unsaved local image search switch.</summary>
+    /// <summary>Gets or sets the local image search switch.</summary>
     public bool ImageSearchEnabled { get => _imageSearchEnabled; set => SetProperty(ref _imageSearchEnabled, value); }
-    /// <summary>Gets or sets the unsaved index storage directory.</summary>
+    /// <summary>Gets or sets the index storage directory.</summary>
     public string ImageSearchDirectory { get => _imageSearchDirectory; set => SetProperty(ref _imageSearchDirectory, value ?? ""); }
-    /// <summary>Gets or sets the unsaved speed/recall setting.</summary>
+    /// <summary>Gets or sets the speed/recall setting.</summary>
     public int ImageSearchProbeIndex { get => _imageSearchProbeIndex; set => SetProperty(ref _imageSearchProbeIndex, Math.Clamp(value, 0, 2)); }
     /// <summary>Gets or sets whether completed downloads schedule index updates.</summary>
     public bool ImageSearchAutoUpdate { get => _imageSearchAutoUpdate; set => SetProperty(ref _imageSearchAutoUpdate, value); }
@@ -162,7 +161,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>Requests the same image search document as the library toolbar.</summary>
     public event EventHandler? ImageSearchRequested;
     [RelayCommand] private void ManageImageSearch() => ImageSearchRequested?.Invoke(this, EventArgs.Empty);
-    private string ImageSearchSourceSelection => string.Join("\n", Sources.Where(row => row.IndexImages).Select(row => row.Source.Id).Order(StringComparer.Ordinal));
     private int _themeIndex;
     [ObservableProperty]
     private bool _closeToTray;
@@ -203,16 +201,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private string _defaultDownloadLabel = string.Empty;
     private string _downloadStatus = string.Empty;
 
-    private string _networkSnapshot;
-    private readonly Dictionary<string, object?> _editBaseline = new();
-    private readonly HashSet<string> _removedSources = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, bool> _enabledSnapshot = new(StringComparer.OrdinalIgnoreCase);
-
     private bool _showTagTranslations;
     private string _tagTranslationUrl = string.Empty;
     private string _tagTranslationStatus = string.Empty;
     private bool _updatingTags;
 
+    private static readonly int[] WidthValues = [780, 980, 1280, 1600, 2400];
+    private static readonly int[] ProbeValues = [4, 16, 64];
     private int _imageQualityIndex;
     private int _resampledWidthIndex;
     private double _onlineCacheMegabytes;
@@ -229,14 +224,23 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public int DownloadDirectoryMode
     {
         get => _downloadDirectoryMode;
-        set { if (SetProperty(ref _downloadDirectoryMode, Math.Clamp(value, 0, 1))) { OnPropertyChanged(nameof(SaveLabel)); OnPropertyChanged(nameof(DownloadDirectoryHint)); } }
+        set { if (SetProperty(ref _downloadDirectoryMode, Math.Clamp(value, 0, 1))) { OnPropertyChanged(nameof(DownloadDirectoryAction)); OnPropertyChanged(nameof(DownloadDirectoryHint)); } }
     }
     public string DownloadDirectoryHint => DownloadDirectoryMode == 0
         ? "仅保存新位置：后续下载使用新目录；已有文件和已有任务保留原位置。注册本地库后，新目录与旧目录都可继续阅读。"
         : "暂停任务、搬迁已有文件并同步下载记录与本地库，再继续下载。目标目录须为空；取消时保留用户原有的目标文件夹。";
     public bool CanCancelMove => IsSaving && _moveCancellation is not null;
-    public bool IsSaving { get => _isSaving; private set { if (SetProperty(ref _isSaving, value)) { OnPropertyChanged(nameof(SaveLabel)); OnPropertyChanged(nameof(CanCancelMove)); OnPropertyChanged(nameof(CanStartRescan)); } } }
-    public string SaveLabel => IsSaving ? "正在保存…" : !IsDownloadRootChanged ? "保存设置" : DownloadDirectoryMode == 1 ? "保存并搬迁下载" : "保存设置（不搬迁）";
+    public bool IsSaving
+    {
+        get => _isSaving;
+        private set
+        {
+            if (!SetProperty(ref _isSaving, value)) return;
+            OnPropertyChanged(nameof(CanCancelMove));
+            OnPropertyChanged(nameof(CanStartRescan));
+        }
+    }
+    public string DownloadDirectoryAction => DownloadDirectoryMode == 1 ? "确认搬迁下载" : "更改下载位置（不搬迁）";
     public bool IsDownloadRootChanged => !PathIdentity.Comparer.Equals(DownloadRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), _services.Downloads.RootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
     [RelayCommand] private void CancelMove() => _moveCancellation?.Cancel();
     private string _filterStatus = string.Empty;
@@ -250,7 +254,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         AppSettings settings = services.Settings;
         _imageSearchEnabled = settings.ImageSearch.Enabled;
         _imageSearchDirectory = settings.ImageSearch.StorageDirectory;
-        _imageSearchProbeIndex = Array.IndexOf(new[] { 4, 16, 64 }, settings.ImageSearch.NProbe);
+        _imageSearchProbeIndex = Array.IndexOf(ProbeValues, settings.ImageSearch.NProbe);
         _imageSearchAutoUpdate = settings.ImageSearch.AutoUpdateAfterDownload;
         _themeIndex = (int)settings.Theme;
         _closeToTray = settings.CloseToTray;
@@ -262,20 +266,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _pageCacheMegabytes = settings.PageCacheMegabytes;
         _coverDecodeWidth = settings.CoverDecodeWidth;
 
-        foreach (LibrarySource source in settings.Sources)
-        {
-            Sources.Add(new SourceRowViewModel(source) { IndexImages = settings.ImageSearch.SourceIds.Count == 0 || settings.ImageSearch.SourceIds.Contains(source.Id) });
-            _enabledSnapshot[source.Id] = source.Enabled;
-        }
+        foreach (LibrarySource source in settings.Sources) AddSourceRow(source);
 
         LoadAccountFields();
         LoadNetworkFields();
         LoadDownloadFields();
         LoadOnlineFields();
         _services.GalleryPreferencesChanged += OnGalleryPreferencesChanged;
-        _networkSnapshot = NetworkSnapshot();
         RefreshAccount();
-        CaptureBaseline();
+        PropertyChanged += OnSettingChanged;
+        foreach (var row in FavoriteSlots) row.PropertyChanged += OnFavoriteNameChanged;
     }
 
     public event EventHandler? AccountChanged;
@@ -296,8 +296,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     private int _selectedCategoryIndex;
 
-    /// <summary>Selected category of the settings page. UI state only; unsaved
-    /// edits live in the individual fields and survive category switches.</summary>
     public int SelectedCategoryIndex
     {
         get => _selectedCategoryIndex;
@@ -310,14 +308,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public bool HasFilters => Filters.Count > 0;
 
-    public bool SourcesChanged { get; private set; }
-
-    /// <summary>True when a source was added, removed or enabled/disabled.</summary>
-    public bool HasSourceChanges =>
-        SourcesChanged ||
-        Sources.Any(row => _enabledSnapshot.TryGetValue(row.Source.Id, out bool was) && was != row.Enabled) ||
-        Sources.Any(row => !_enabledSnapshot.ContainsKey(row.Source.Id));
-
     public bool HasSources => Sources.Count > 0;
 
     // ------------------------------------------------------------- reader
@@ -328,7 +318,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         set
         {
             if (!SetProperty(ref _themeIndex, Math.Clamp(value, 0, 3))) return;
-            App.ApplyTheme((AppTheme)_themeIndex);
+            if (!_refreshing) App.ApplyTheme((AppTheme)_themeIndex);
         }
     }
 
@@ -361,7 +351,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _maxMegapixels;
         set
         {
-            if (SetProperty(ref _maxMegapixels, Math.Round(value))) OnPropertyChanged(nameof(MaxMegapixelsLabel));
+            if (double.IsFinite(value) && SetProperty(ref _maxMegapixels, Math.Clamp(Math.Round(value), 4, 96))) OnPropertyChanged(nameof(MaxMegapixelsLabel));
         }
     }
 
@@ -372,7 +362,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _pageCacheMegabytes;
         set
         {
-            if (SetProperty(ref _pageCacheMegabytes, Math.Round(value))) OnPropertyChanged(nameof(PageCacheLabel));
+            if (double.IsFinite(value) && SetProperty(ref _pageCacheMegabytes, Math.Clamp(Math.Round(value), 64, 1536))) OnPropertyChanged(nameof(PageCacheLabel));
         }
     }
 
@@ -383,7 +373,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _coverDecodeWidth;
         set
         {
-            if (SetProperty(ref _coverDecodeWidth, Math.Round(value))) OnPropertyChanged(nameof(CoverDecodeLabel));
+            if (double.IsFinite(value) && SetProperty(ref _coverDecodeWidth, Math.Clamp(Math.Round(value), 160, 1024))) OnPropertyChanged(nameof(CoverDecodeLabel));
         }
     }
 
@@ -630,25 +620,25 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public string ProxyHost
     {
         get => _proxyHost;
-        set => SetProperty(ref _proxyHost, value);
+        set => SetProperty(ref _proxyHost, value ?? "");
     }
 
     public string ProxyPort
     {
         get => _proxyPort;
-        set => SetProperty(ref _proxyPort, value);
+        set => SetProperty(ref _proxyPort, value ?? "");
     }
 
     public string ProxyUserName
     {
         get => _proxyUserName;
-        set => SetProperty(ref _proxyUserName, value);
+        set => SetProperty(ref _proxyUserName, value ?? "");
     }
 
     public string ProxyPassword
     {
         get => _proxyPassword;
-        set => SetProperty(ref _proxyPassword, value);
+        set => SetProperty(ref _proxyPassword, value ?? "");
     }
 
     public bool ProxyForImages
@@ -666,13 +656,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public string DohEndpoint
     {
         get => _dohEndpoint;
-        set => SetProperty(ref _dohEndpoint, value);
+        set => SetProperty(ref _dohEndpoint, value ?? "");
     }
 
     public string HostsOverride
     {
         get => _hostsOverride;
-        set => SetProperty(ref _hostsOverride, value);
+        set => SetProperty(ref _hostsOverride, value ?? "");
     }
 
     public string NetworkStatus
@@ -698,22 +688,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         DirectNoSni = network.DirectTryWithoutSni;
     }
 
-    private string NetworkSnapshot() => string.Join("|",
-        _proxyModeIndex, _proxyHost, _proxyPort, _proxyUserName, _proxyPassword,
-        _proxyForImages, _useDoh, _dohEndpoint, _hostsOverride, DirectEh, DirectEx, DirectNoSni);
-
-    [RelayCommand]
-    private void ApplyNetwork()
-    {
-        ApplyNetworkSettings(save: true);
-        NetworkStatus = "网络设置已应用";
-    }
-
     [RelayCommand]
     private async Task TestNetworkAsync()
     {
+        FlushPendingEdits();
+        if (NetworkError.Length > 0) return;
         NetworkStatus = "测试中…";
-        ApplyNetworkSettings(save: true);
         var stopwatch = Stopwatch.StartNew();
         try
         {
@@ -735,35 +715,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ApplyNetworkSettings(bool save)
-    {
-        NetworkSettings network = _services.Settings.Network;
-        network.ProxyMode = (ProxyMode)_proxyModeIndex;
-        network.ProxyHost = ProxyHost.Trim();
-        network.ProxyPort = int.TryParse(ProxyPort, out int port) ? Math.Clamp(port, 0, 65535) : 0;
-        network.ProxyUserName = ProxyUserName.Trim();
-        network.ProxyPassword = ProxyPassword;
-        network.ProxyForImages = ProxyForImages;
-        network.DnsOverHttps = UseDoh;
-        network.DohEndpoint = DohEndpoint.Trim();
-        network.HostsOverride = HostsOverride;
-        network.DirectEHAddresses = DirectEh;
-        network.DirectExAddresses = DirectEx;
-        network.DirectTryWithoutSni = DirectNoSni;
-        network.Normalize();
-
-        string snapshot = NetworkSnapshot();
-        bool changed = !string.Equals(snapshot, _networkSnapshot, StringComparison.Ordinal);
-        _networkSnapshot = snapshot;
-
-        if (save) _services.TrySaveSettings(out _);
-        if (changed)
-        {
-            _services.ReloadNetwork();
-            NetworkStatus = "网络栈已重建";
-        }
-    }
-
     // -------------------------------------------------------------- online
 
     public bool ShowTagTranslations
@@ -775,7 +726,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public string TagTranslationUrl
     {
         get => _tagTranslationUrl;
-        set => SetProperty(ref _tagTranslationUrl, value);
+        set => SetProperty(ref _tagTranslationUrl, value ?? "");
     }
 
     public string TagTranslationStatus
@@ -808,7 +759,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public string[] ResampledWidths { get; } = ["780 px", "980 px", "1280 px", "1600 px", "2400 px"];
     public int ResampledWidthIndex { get => _resampledWidthIndex; set { if (SetProperty(ref _resampledWidthIndex, Math.Clamp(value, 0, 4))) OnPropertyChanged(nameof(ImageQualityHint)); } }
-    private int SelectedResampledWidth => new[] { 780, 980, 1280, 1600, 2400 }[_resampledWidthIndex];
+    private int SelectedResampledWidth => WidthValues[_resampledWidthIndex];
     public string ImageQualityHint =>
         _imageQualityIndex == 0
             ? "原图每页单独解析，流量最大；未登录或原图不可用时自动回退到站点压缩图。"
@@ -828,7 +779,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _onlineCacheMegabytes;
         set
         {
-            if (SetProperty(ref _onlineCacheMegabytes, Math.Round(value))) OnPropertyChanged(nameof(OnlineCacheLabel));
+            if (double.IsFinite(value) && SetProperty(ref _onlineCacheMegabytes, Math.Clamp(Math.Round(value), 128, 32768))) OnPropertyChanged(nameof(OnlineCacheLabel));
         }
     }
 
@@ -840,7 +791,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _onlineCacheDays;
         set
         {
-            if (SetProperty(ref _onlineCacheDays, Math.Round(value))) OnPropertyChanged(nameof(OnlineCacheDaysLabel));
+            if (double.IsFinite(value) && SetProperty(ref _onlineCacheDays, Math.Clamp(Math.Round(value), 0, 90))) OnPropertyChanged(nameof(OnlineCacheDaysLabel));
         }
     }
 
@@ -927,7 +878,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _showTagTranslations = online.ShowTagTranslations;
         _tagTranslationUrl = online.TagTranslationUrl;
         _imageQualityIndex = _services.Settings.ImageQuality == ImageQuality.Original ? 0 : 1;
-        _resampledWidthIndex = Array.IndexOf(new[] { 780, 980, 1280, 1600, 2400 }, _services.Settings.ResampledWidth);
+        _resampledWidthIndex = Array.IndexOf(WidthValues, _services.Settings.ResampledWidth);
         _onlineCacheMegabytes = _services.Settings.OnlineCacheMegabytes;
         _onlineCacheDays = _services.Settings.OnlineCacheDays;
         // Do not parse the 2.5 MB database just to render the settings page; the
@@ -937,7 +888,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             : "未下载标签翻译库";
 
         Filters.Clear();
-        foreach (FilterRule rule in online.Filters) Filters.Add(new FilterRuleViewModel(rule.Clone()));
+        foreach (FilterRule rule in online.Filters) AddFilterRow(rule);
         _filterStatus = Filters.Count == 0 ? "没有过滤规则" : $"{Filters.Count} 条规则";
 
         FavoriteSlots.Clear();
@@ -953,7 +904,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task UpdateTagTranslationsAsync()
     {
-        if (UpdatingTags) return;
+        FlushPendingEdits();
+        if (UpdatingTags || !IsValidTagAddress()) return;
         UpdatingTags = true;
         TagTranslationStatus = "正在下载…";
         try
@@ -964,7 +916,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             TagTranslationStatus = _services.TagTranslation.StatusText;
             if (ok)
             {
-                _services.Settings.Online.ShowTagTranslations = ShowTagTranslations;
                 _services.TrySaveSettings(out _);
                 AccountChanged?.Invoke(this, EventArgs.Empty);
             }
@@ -979,18 +930,20 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private void AddFilter()
     {
         var rule = new FilterRule { Text = string.Empty, Target = FilterTarget.Tag };
-        Filters.Add(new FilterRuleViewModel(rule));
+        AddFilterRow(rule);
         OnPropertyChanged(nameof(HasFilters));
-        FilterStatus = "已添加规则，填写内容后保存";
+        FilterStatus = "填写匹配文字后生效";
     }
 
     [RelayCommand]
     private void RemoveFilter(FilterRuleViewModel? row)
     {
-        if (row is null) return;
-        Filters.Remove(row);
+        if (row is null || !Filters.Remove(row)) return;
+        row.PropertyChanged -= OnFilterChanged;
+        _pendingFilters.Remove(row);
+        if (_services.Settings.Online.Filters.Remove(row.SavedRule)) _services.TrySaveSettings(out _);
         OnPropertyChanged(nameof(HasFilters));
-        FilterStatus = "已移除规则，保存后生效";
+        FilterStatus = "已移除规则";
     }
 
     [RelayCommand]
@@ -1015,13 +968,33 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public string DownloadRoot
     {
         get => _downloadRoot;
-        set { if (SetProperty(ref _downloadRoot, value)) { OnPropertyChanged(nameof(IsDownloadRootChanged)); OnPropertyChanged(nameof(SaveLabel)); } }
+        set
+        {
+            if (SetProperty(ref _downloadRoot, value ?? "")) OnPropertyChanged(nameof(IsDownloadRootChanged));
+        }
     }
 
     public bool DownloadAddAsSource
     {
         get => _downloadAddAsSource;
-        set => SetProperty(ref _downloadAddAsSource, value);
+        set
+        {
+            if (!SetProperty(ref _downloadAddAsSource, value) || _refreshing || _accountLifetime.IsCancellationRequested) return;
+            if (value && !CanRegisterDownloadDirectory(_services.Downloads.RootPath))
+            {
+                // 先让双向绑定接收点击值，再在本次写入结束后回推实际值。
+                _downloadAddAsSource = false;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_accountLifetime.IsCancellationRequested && !DownloadAddAsSource)
+                        OnPropertyChanged(nameof(DownloadAddAsSource));
+                });
+                return;
+            }
+            _services.Settings.Download.AddAsSource = value;
+            _services.TrySaveSettings(out _);
+            if (value) _ = RegisterDownloadSourceAsync();
+        }
     }
 
     public double MaxConcurrentTasks
@@ -1029,7 +1002,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _maxTasks;
         set
         {
-            if (SetProperty(ref _maxTasks, Math.Round(value))) OnPropertyChanged(nameof(MaxTasksLabel));
+            if (double.IsFinite(value) && SetProperty(ref _maxTasks, Math.Clamp(Math.Round(value), 1, 8))) OnPropertyChanged(nameof(MaxTasksLabel));
         }
     }
 
@@ -1040,7 +1013,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         get => _maxPages;
         set
         {
-            if (SetProperty(ref _maxPages, Math.Round(value))) OnPropertyChanged(nameof(MaxPagesLabel));
+            if (double.IsFinite(value) && SetProperty(ref _maxPages, Math.Clamp(Math.Round(value), 1, 8))) OnPropertyChanged(nameof(MaxPagesLabel));
         }
     }
 
@@ -1073,7 +1046,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public string DefaultDownloadLabel
     {
         get => _defaultDownloadLabel;
-        set => SetProperty(ref _defaultDownloadLabel, value);
+        set => SetProperty(ref _defaultDownloadLabel, value ?? "");
     }
 
     public string DownloadStatus
@@ -1100,18 +1073,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         DownloadRoot = Path.GetFullPath(path);
-        DownloadStatus = "目录已选择；按所选的变更方式点击上方保存后生效";
+        DownloadStatus = "请选择变更方式并确认下载位置";
     }
-
-    [RelayCommand]
-    private Task ApplyDownload() => ApplyAsync();
 
     [RelayCommand]
     private void OpenDownloadFolder()
     {
         try
         {
-            string root = DownloadRoot.Length > 0 ? DownloadRoot : _services.Downloads.RootPath;
+            string root = _services.Downloads.RootPath;
             Directory.CreateDirectory(root);
             EhViewerForPc.Services.PlatformLauncher.Open(root);
         }
@@ -1119,59 +1089,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             DownloadStatus = "无法打开目录：" + ex.Message;
         }
-    }
-
-    private void ApplyDownloadSettings(bool save)
-    {
-        DownloadSettings download = _services.Settings.Download;
-        if (IsDownloadRootChanged) throw new InvalidOperationException("更改下载目录请使用保存并搬迁下载操作");
-        _editBaseline["Download.RootPath"] = DownloadRoot;
-        ApplyEdited("Download.AddAsSource", DownloadAddAsSource, value => download.AddAsSource = value);
-        ApplyEdited("Download.MaxConcurrentTasks", (int)MaxConcurrentTasks, value => download.MaxConcurrentTasks = value);
-        ApplyEdited("Download.MaxConcurrentPages", (int)MaxConcurrentPages, value => download.MaxConcurrentPages = value);
-        ApplyEdited("Download.WriteThumb", WriteThumb, value => download.WriteThumb = value);
-        ApplyEdited("Download.WriteEhviewerHeader", WriteHeader, value => download.WriteEhviewerHeader = value);
-        ApplyEdited("Download.AutoStart", AutoStart, value => download.AutoStart = value);
-        ApplyEdited("Download.RefreshLibraryOnComplete", RefreshAfterDownload, value => download.RefreshLibraryOnComplete = value);
-        ApplyEdited("Download.DefaultLabel", DefaultDownloadLabel.Trim(), value => download.DefaultLabel = value);
-        download.Normalize();
-
-        if (save) _services.TrySaveSettings(out _);
-        if (download.AddAsSource) _services.EnsureDownloadSource();
-    }
-
-    // ------------------------------------------------------------ sources
-
-    public void AddSource(string path, string? name = null)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        string normalized = AppSettings.NormalizeRoot(path);
-        LibrarySource source = _services.Settings.Sources.FirstOrDefault(s => EhViewerForPc.Core.Storage.PathIdentity.Comparer.Equals(s.RootPath, normalized))
-            ?? new LibrarySource { Id = "src-" + EhViewerForPc.Core.Format.StableIdFactory.PathHash(normalized), RootPath = normalized, Name = name };
-        _removedSources.Remove(source.Id);
-        SourcesChanged = true;
-        OnPropertyChanged(nameof(HasSourceChanges));
-        SourceRowViewModel? row = Sources.FirstOrDefault(r =>
-            string.Equals(r.Source.Id, source.Id, StringComparison.OrdinalIgnoreCase));
-        if (row is null)
-        {
-            Sources.Add(new SourceRowViewModel(source) { Enabled = source.Enabled, IndexImages = _services.Settings.ImageSearch.SourceIds.Count == 0 || _services.Settings.ImageSearch.SourceIds.Contains(source.Id) });
-        }
-        else if (source.Enabled)
-        {
-            row.Enabled = true;
-        }
-
-        OnPropertyChanged(nameof(HasSources));
-    }
-
-    public void RemoveSource(SourceRowViewModel row)
-    {
-        if (row is null) return;
-        Sources.Remove(row);
-        _removedSources.Add(row.Source.Id);
-        SourcesChanged = true;
-        OnPropertyChanged(nameof(HasSources));
     }
 
     public void OpenSource(SourceRowViewModel row)
@@ -1239,18 +1156,27 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     // -------------------------------------------------------------- apply
 
-    public async Task<bool> ApplyAsync(Func<bool, Task>? applied = null)
+    public async Task<bool> ChangeDownloadDirectoryAsync(Func<Task>? applied = null)
     {
-        if (IsSaving) return false;
-        bool rootChanged = IsDownloadRootChanged;
-        bool sourcesChanged = HasSourceChanges || rootChanged;
+        if (IsSaving || !IsDownloadRootChanged || _accountLifetime.IsCancellationRequested) return false;
+        FlushPendingEdits();
+        if (!PathIdentity.HasValidDirectorySyntax(DownloadRoot.Trim()))
+        {
+            DownloadStatus = "请填写完整的下载目录路径";
+            return false;
+        }
+        DownloadRoot = DownloadRoot.Trim();
+        // 搬迁会同步已有的下载数据源，即使已取消后续自动注册。
+        bool movesSource = DownloadDirectoryMode == 1 && _services.Settings.Sources.Any(s =>
+            PathIdentity.Comparer.Equals(s.RootPath, AppSettings.NormalizeRoot(_services.Downloads.RootPath)));
+        if ((DownloadAddAsSource || movesSource) && !CanRegisterDownloadDirectory(DownloadRoot)) return false;
         IsSaving = true;
-        string? movedStatus = null;
+        string movedStatus;
         LastMovedRoot = null;
         PreviousDownloadRoot = null;
         try
         {
-            if (rootChanged && DownloadDirectoryMode == 1)
+            if (DownloadDirectoryMode == 1)
             {
                 _moveCancellation = new CancellationTokenSource();
                 OnPropertyChanged(nameof(CanCancelMove));
@@ -1261,28 +1187,28 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                     DownloadStatus = p.TotalBytes > 0 ? $"{p.Phase} · {p.Percent:F0}% · {DownloadTask.FormatSize(p.Bytes)} / {DownloadTask.FormatSize(p.TotalBytes)}" : p.Phase;
                 });
                 bool cleaned = await _services.RelocateDownloadsAsync(DownloadRoot, progress, _moveCancellation.Token);
-                _moveCancellation.Dispose(); _moveCancellation = null;
+                _moveCancellation.Dispose();
+                _moveCancellation = null;
                 OnPropertyChanged(nameof(CanCancelMove));
                 LastMovedRoot = oldRoot;
                 PreviousDownloadRoot = oldRoot;
-                DownloadRoot = _services.Downloads.RootPath;
                 movedStatus = cleaned ? "下载文件与本地库目录已同步迁移" : "迁移完成；旧目录中被占用或变化的文件已保留";
-                foreach (var row in Sources) row.NotifyPathChanged();
-                RefreshSources();
             }
-            else if (rootChanged)
+            else
             {
                 string previous = _services.Downloads.RootPath;
                 await _services.ChangeDownloadRootWithoutMovingAsync(DownloadRoot, DownloadAddAsSource);
                 PreviousDownloadRoot = previous;
-                DownloadRoot = _services.Downloads.RootPath;
                 movedStatus = "新下载位置已保存；旧文件、旧任务和旧数据源保留原位置";
-                RefreshSources();
             }
-            Apply();
-            if (rootChanged) DownloadStatus = "下载位置已保存，正在更新本地库索引…";
-            if (applied is not null) await applied(sourcesChanged);
-            DownloadStatus = rootChanged ? movedStatus! : "设置已保存";
+            // 目录已生效时，输入文本通常与规范路径完全相同。即使 setter 没有变化也要隐藏确认操作。
+            DownloadRoot = _services.Downloads.RootPath;
+            _downloadRootEdited = false;
+            OnPropertyChanged(nameof(IsDownloadRootChanged));
+            _services.TrySaveSettings(out _);
+            DownloadStatus = "下载位置已更改，正在更新本地库索引…";
+            if (applied is not null) await applied();
+            DownloadStatus = movedStatus;
             return true;
         }
         catch (OperationCanceledException)
@@ -1291,163 +1217,63 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 : "目录设置已保存，本地库索引更新已取消，可稍后手动刷新";
             return PreviousDownloadRoot is not null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-        { DownloadStatus = "保存失败：" + ex.Message; return false; }
-        finally { _moveCancellation?.Dispose(); _moveCancellation = null; RefreshSources(); IsSaving = false; }
-    }
-
-    public void Apply()
-    {
-        AppSettings settings = _services.Settings;
-        string imageDirectory = string.IsNullOrWhiteSpace(ImageSearchDirectory) ? Path.Combine(_services.Paths.BaseDirectory, "image-search") : ImageSearchDirectory.Trim();
-        if (ImageSearchEnabled) LocalImageSearchService.ValidateStorage(imageDirectory, Sources.Select(row => row.Source));
-        if (ImageSearchEnabled && Sources.Count > 0 && !Sources.Any(row => row.IndexImages)) throw new InvalidOperationException("请至少选择一个图片检索数据源，或关闭以图搜图。");
-
-        foreach (var row in Sources)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            var source = settings.Sources.FirstOrDefault(s => s.Id == row.Source.Id) ?? settings.AddSource(row.Source.RootPath, row.Source.Name);
-            if (!_enabledSnapshot.TryGetValue(row.Source.Id, out bool before) || before != row.Enabled) source.Enabled = row.Enabled;
+            DownloadStatus = (PreviousDownloadRoot is null ? "更改下载位置失败：" : "位置已更改，本地库刷新失败：") + ex.Message;
+            return PreviousDownloadRoot is not null;
         }
-        foreach (string id in _removedSources) settings.RemoveSource(id);
-        ApplyEdited("ImageSearch.Enabled", ImageSearchEnabled, value => settings.ImageSearch.Enabled = value);
-        ApplyEdited("ImageSearch.StorageDirectory", ImageSearchDirectory.Trim(), value => settings.ImageSearch.StorageDirectory = value);
-        ApplyEdited("ImageSearch.NProbe", new[] { 4, 16, 64 }[ImageSearchProbeIndex], value => settings.ImageSearch.NProbe = value);
-        ApplyEdited("ImageSearch.AutoUpdate", ImageSearchAutoUpdate, value => settings.ImageSearch.AutoUpdateAfterDownload = value);
-        ApplyEdited("ImageSearch.SourceIds", ImageSearchSourceSelection, _ => settings.ImageSearch.SourceIds = Sources.All(row => row.IndexImages) ? [] : Sources.Where(row => row.IndexImages).Select(row => row.Source.Id).ToList());
-        _removedSources.Clear();
-        ApplyEdited("Theme", (AppTheme)_themeIndex, value => settings.Theme = value);
-        ApplyEdited("CloseToTray", CloseToTray, value => settings.CloseToTray = value);
-        ApplyEdited("DefaultReadingMode", (ReadingMode)_modeIndex, value => settings.DefaultReadingMode = value);
-        ApplyEdited("DefaultFitMode", (FitMode)_fitIndex, value => settings.DefaultFitMode = value);
-        ApplyEdited("ReaderBackground", (ReaderBackground)_backgroundIndex, value => settings.ReaderBackground = value);
-        ApplyEdited("RightToLeft", _rightToLeft, value => settings.RightToLeft = value);
-        ApplyEdited("MaxDecodeMegapixels", (int)_maxMegapixels, value => settings.MaxDecodeMegapixels = value);
-        ApplyEdited("PageCacheMegabytes", (int)_pageCacheMegabytes, value => settings.PageCacheMegabytes = value);
-        ApplyEdited("CoverDecodeWidth", (int)_coverDecodeWidth, value => settings.CoverDecodeWidth = value);
-        ApplyEdited("Account.Site", (EhSite)_siteIndex, value => settings.Account.Site = value);
-        ApplyEdited("favoriteSlots", string.Join("\0", FavoriteSlots.Select(f => f.Name.Trim())),
-            _ => settings.Account.FavoriteSlotNames = FavoriteSlots.Select(f => f.Name.Trim()).ToList());
-        settings.Account.Normalize();
-
-        ApplyEdited("Online.ShowTagTranslations", _showTagTranslations, value => settings.Online.ShowTagTranslations = value);
-        ApplyEdited("Online.TagTranslationUrl", TagTranslationUrl.Trim(), value => settings.Online.TagTranslationUrl = value);
-
-        int cacheMegabytes = (int)Math.Clamp(_onlineCacheMegabytes, 128, 32768);
-        int cacheDays = (int)Math.Clamp(_onlineCacheDays, 1, 90);
-        bool cachePolicyChanged =
-            !_editBaseline.TryGetValue("Online.CacheMegabytes", out object? baseMb) || !Equals(baseMb, cacheMegabytes) ||
-            !_editBaseline.TryGetValue("Online.CacheDays", out object? baseDays) || !Equals(baseDays, cacheDays);
-        ApplyEdited("Online.CacheMegabytes", cacheMegabytes, value => settings.OnlineCacheMegabytes = value);
-        ApplyEdited("Online.CacheDays", cacheDays, value => settings.OnlineCacheDays = value);
-        if (cachePolicyChanged) _services.OnlineImages.ApplyPolicy();
-        ApplyEdited("ResampledWidth", SelectedResampledWidth, value => settings.ResampledWidth = value);
-        ApplyEdited("ImageQuality", ImageQualityIndex == 0 ? ImageQuality.Original : ImageQuality.Resampled, value => settings.ImageQuality = value);
-        settings.Online.Filters = Filters.Select(f => f.Rule.Clone()).ToList();
-        settings.Online.Normalize();
-
-        ApplyNetworkSettings(save: false);
-        ApplyDownloadSettings(save: false);
-        _services.TrySaveSettings(out _);
-        App.ApplyTheme(settings.Theme);
-
-        FilterStatus = settings.Online.Filters.Count == 0
-            ? "没有过滤规则"
-            : $"{settings.Online.Filters.Count} 条规则已保存";
-        FavoriteSlotStatus = "已保存，收藏页与详情窗口立即生效";
-
-        // Saved state becomes the new baseline: a second "保存" without further
-        // edits must not trigger another full library rescan.
-        SourcesChanged = false;
-        _enabledSnapshot.Clear();
-        foreach (SourceRowViewModel row in Sources)
+        finally
         {
-            _enabledSnapshot[row.Source.Id] = row.Enabled;
+            _moveCancellation?.Dispose();
+            _moveCancellation = null;
+            IsSaving = false;
+            RefreshSources();
         }
-
-        OnPropertyChanged(nameof(HasSourceChanges));
-    }
-
-    private void ApplyEdited<T>(string key, T value, Action<T> apply)
-    {
-        if (!_editBaseline.TryGetValue(key, out object? baseline) || !Equals(baseline, value)) apply(value);
-        _editBaseline[key] = value;
-    }
-
-    private void CaptureBaseline()
-    {
-        _editBaseline["ImageSearch.Enabled"] = ImageSearchEnabled;
-        _editBaseline["ImageSearch.StorageDirectory"] = ImageSearchDirectory;
-        _editBaseline["ImageSearch.NProbe"] = new[] { 4, 16, 64 }[ImageSearchProbeIndex];
-        _editBaseline["ImageSearch.AutoUpdate"] = ImageSearchAutoUpdate;
-        _editBaseline["ImageSearch.SourceIds"] = ImageSearchSourceSelection;
-        _editBaseline["Download.RootPath"] = DownloadRoot;
-        _editBaseline["Download.DefaultLabel"] = _defaultDownloadLabel.Trim();
-        _editBaseline["Download.RefreshLibraryOnComplete"] = _refreshAfterDownload;
-        _editBaseline["Download.AutoStart"] = _autoStart;
-        _editBaseline["Download.WriteEhviewerHeader"] = _writeHeader;
-        _editBaseline["Download.WriteThumb"] = _writeThumb;
-        _editBaseline["Download.MaxConcurrentPages"] = (int)_maxPages;
-        _editBaseline["Download.MaxConcurrentTasks"] = (int)_maxTasks;
-        _editBaseline["Download.AddAsSource"] = _downloadAddAsSource;
-        _editBaseline["favoriteSlots"] = string.Join("\0", FavoriteSlots.Select(f => f.Name.Trim()));
-        _editBaseline["Theme"] = (AppTheme)_themeIndex;
-        _editBaseline["CloseToTray"] = CloseToTray;
-        _editBaseline["DefaultReadingMode"] = (ReadingMode)_modeIndex;
-        _editBaseline["DefaultFitMode"] = (FitMode)_fitIndex;
-        _editBaseline["ReaderBackground"] = (ReaderBackground)_backgroundIndex;
-        _editBaseline["RightToLeft"] = _rightToLeft;
-        _editBaseline["MaxDecodeMegapixels"] = (int)_maxMegapixels;
-        _editBaseline["PageCacheMegabytes"] = (int)_pageCacheMegabytes;
-        _editBaseline["CoverDecodeWidth"] = (int)_coverDecodeWidth;
-        _editBaseline["Account.Site"] = (EhSite)_siteIndex;
-        _editBaseline["Online.ShowTagTranslations"] = _showTagTranslations;
-        _editBaseline["Online.TagTranslationUrl"] = TagTranslationUrl.Trim();
-        _editBaseline["Online.CacheMegabytes"] = (int)Math.Clamp(_onlineCacheMegabytes, 128, 32768);
-        _editBaseline["Online.CacheDays"] = (int)Math.Clamp(_onlineCacheDays, 1, 90);
-        _editBaseline["ResampledWidth"] = SelectedResampledWidth;
-        _editBaseline["ImageQuality"] = ImageQualityIndex == 0 ? ImageQuality.Original : ImageQuality.Resampled;
     }
 
     public void RefreshSources()
     {
-        RefreshUnedited("CloseToTray", CloseToTray, _services.Settings.CloseToTray, value => CloseToTray = value);
-        RefreshUnedited("ImageSearch.Enabled", ImageSearchEnabled, _services.Settings.ImageSearch.Enabled, value => ImageSearchEnabled = value);
-        RefreshUnedited("ImageSearch.StorageDirectory", ImageSearchDirectory, _services.Settings.ImageSearch.StorageDirectory, value => ImageSearchDirectory = value);
-        RefreshUnedited("ImageSearch.NProbe", new[] { 4, 16, 64 }[ImageSearchProbeIndex], _services.Settings.ImageSearch.NProbe, value => ImageSearchProbeIndex = Array.IndexOf(new[] { 4, 16, 64 }, value));
-        RefreshUnedited("ImageSearch.AutoUpdate", ImageSearchAutoUpdate, _services.Settings.ImageSearch.AutoUpdateAfterDownload, value => ImageSearchAutoUpdate = value);
-        // A cached page follows effective values until its draft is edited.
-        RefreshUnedited("ImageQuality", ImageQualityIndex == 0 ? ImageQuality.Original : ImageQuality.Resampled,
-            _services.Settings.ImageQuality, value => ImageQualityIndex = value == ImageQuality.Original ? 0 : 1);
-        RefreshUnedited("ResampledWidth", SelectedResampledWidth, _services.Settings.ResampledWidth,
-            value => ResampledWidthIndex = Array.IndexOf(new[] { 780, 980, 1280, 1600, 2400 }, value));
-        RefreshUnedited("Download.RootPath", DownloadRoot, _services.Downloads.RootPath, value => DownloadRoot = value);
-        RefreshUnedited("Download.AddAsSource", DownloadAddAsSource, _services.Settings.Download.AddAsSource, value => DownloadAddAsSource = value);
-        RefreshUnedited("Online.CacheMegabytes", (int)_onlineCacheMegabytes, _services.Settings.OnlineCacheMegabytes,
-            value => OnlineCacheMegabytes = value);
-        RefreshUnedited("Online.CacheDays", (int)_onlineCacheDays, _services.Settings.OnlineCacheDays,
-            value => OnlineCacheDays = value);
-        foreach (var source in _services.Settings.Sources)
+        FlushPendingEdits();
+        _refreshing = true;
+        try
         {
-            if (_removedSources.Contains(source.Id)) continue;
-            var existing = Sources.FirstOrDefault(r => r.Source.Id == source.Id);
-            if (existing is not null) existing.UpdateSource(source);
-            else { Sources.Add(new SourceRowViewModel(source) { IndexImages = _services.Settings.ImageSearch.SourceIds.Count == 0 || _services.Settings.ImageSearch.SourceIds.Contains(source.Id) }); _enabledSnapshot[source.Id] = source.Enabled; }
+            var settings = _services.Settings;
+            CloseToTray = settings.CloseToTray;
+            ThemeIndex = (int)settings.Theme;
+            ModeIndex = (int)settings.DefaultReadingMode;
+            FitIndex = (int)settings.DefaultFitMode;
+            BackgroundIndex = (int)settings.ReaderBackground;
+            RightToLeft = settings.RightToLeft;
+            MaxMegapixels = settings.MaxDecodeMegapixels;
+            PageCacheMegabytes = settings.PageCacheMegabytes;
+            CoverDecodeWidth = settings.CoverDecodeWidth;
+            if (!_imageDirectoryEdited) ImageSearchEnabled = settings.ImageSearch.Enabled;
+            if (!_imageDirectoryEdited) ImageSearchDirectory = settings.ImageSearch.StorageDirectory;
+            ImageSearchProbeIndex = Array.IndexOf(ProbeValues, settings.ImageSearch.NProbe);
+            ImageSearchAutoUpdate = settings.ImageSearch.AutoUpdateAfterDownload;
+            ImageQualityIndex = settings.ImageQuality == ImageQuality.Original ? 0 : 1;
+            ResampledWidthIndex = Array.IndexOf(WidthValues, settings.ResampledWidth);
+            if (!_downloadRootEdited) DownloadRoot = _services.Downloads.RootPath;
+            DownloadAddAsSource = settings.Download.AddAsSource;
+            DefaultDownloadLabel = settings.Download.DefaultLabel;
+            OnlineCacheMegabytes = settings.OnlineCacheMegabytes;
+            OnlineCacheDays = settings.OnlineCacheDays;
+            foreach (var row in FavoriteSlots) row.Name = settings.Account.FavoriteSlotName(row.Slot);
+            RefreshSourceRows();
         }
-        foreach (var stale in Sources.Where(r => _enabledSnapshot.ContainsKey(r.Source.Id) && !_services.Settings.Sources.Any(s => s.Id == r.Source.Id)).ToArray()) Sources.Remove(stale);
-        OnPropertyChanged(nameof(HasSources));
+        finally { _refreshing = false; }
         RefreshCacheUsage();
-    }
-
-    private void RefreshUnedited<T>(string key, T draft, T effective, Action<T> update)
-    {
-        if (!_editBaseline.TryGetValue(key, out var baseline) || !Equals(baseline, draft) || Equals(draft, effective)) return;
-        update(effective);
-        _editBaseline[key] = effective;
     }
 
     public void Dispose()
     {
         if (_accountLifetime.IsCancellationRequested) return;
+        FlushPendingEdits();
+        PropertyChanged -= OnSettingChanged;
+        if (_editTimer is not null) _editTimer.Tick -= OnEditTimer;
+        foreach (var row in Sources) row.PropertyChanged -= OnSourceChanged;
+        foreach (var row in Filters) row.PropertyChanged -= OnFilterChanged;
+        foreach (var row in FavoriteSlots) row.PropertyChanged -= OnFavoriteNameChanged;
         _accountLifetime.Cancel();
         _accountLifetime.Dispose();
         _services.GalleryPreferencesChanged -= OnGalleryPreferencesChanged;

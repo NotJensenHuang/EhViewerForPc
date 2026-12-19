@@ -5,7 +5,7 @@ namespace EhViewerForPc.Services;
 internal static class MangaTranslationSource
 {
     // 先看合并后的独立对白。一个译组署名、重复识别的同一句、单个汉字都不足以推断整页。
-    internal static bool HasChineseContext<T>(IReadOnlyList<T> regions, Func<T, string> getText)
+    internal static bool HasChineseContext<T>(IReadOnlyList<T> regions, Func<T, string> getText, Func<T, MangaParallelText> parallelText)
     {
         HashSet<string>? chinese = null;
         int japanese = 0;
@@ -14,6 +14,8 @@ internal static class MangaTranslationSource
         bool anotherHan = false;
         for (int i = 0; i < regions.Count; i++)
         {
+            // 局部对照的两端已独立判定，其他气泡仍按自己的语言证据互证。
+            if (parallelText(regions[i]) != MangaParallelText.None) continue;
             string text = getText(regions[i]);
             Evidence evidence = Inspect(text);
             if (evidence.Kana > 0)
@@ -36,8 +38,11 @@ internal static class MangaTranslationSource
             japanese == 0 && longDialogue && anotherHan;
     }
 
-    internal static MangaTranslationRegionReview Classify(string text, bool chinesePage = false, bool inBubble = false)
+    internal static MangaTranslationRegionReview Classify(string text, bool chinesePage = false, bool inBubble = false,
+        MangaParallelText parallelText = MangaParallelText.None)
     {
+        if (parallelText == MangaParallelText.Chinese) return MangaTranslationRegionReview.AlreadyChinese;
+        if (parallelText == MangaParallelText.Japanese) return MangaTranslationRegionReview.None;
         Evidence evidence = Inspect(text);
         if (evidence.Kana > 0)
         {
@@ -56,12 +61,12 @@ internal static class MangaTranslationSource
     // 已决定延迟预热时，只有即使在中文页也会送译的明确日语才提前加载。其余等整页判断。
     internal static bool ShouldPrepare(string text) => Inspect(text).IsJapaneseDialogue(text);
 
-    private static bool IsCredit(string text) =>
+    internal static bool IsCredit(string text) =>
         text.Contains("汉化", StringComparison.Ordinal) || text.Contains("漢化", StringComparison.Ordinal) ||
         text.Contains("翻译", StringComparison.Ordinal) || text.Contains("翻譯", StringComparison.Ordinal) ||
         text.Contains("漫画组", StringComparison.Ordinal) || text.Contains("漫畫組", StringComparison.Ordinal);
 
-    private static Evidence Inspect(string text)
+    internal static Evidence Inspect(string text)
     {
         int han = 0;
         int kana = 0;
@@ -98,10 +103,10 @@ internal static class MangaTranslationSource
             if (clause[^1] == '了' && (clause[^2] is '来' or '來' or '去' or '到' || clause.Contains('誰')))
                 markers++;
         }
-        return new Evidence(han, kana, hiragana, markers);
+        return new Evidence(han, kana, hiragana, markers, grammar);
     }
 
-    private readonly record struct Evidence(int Han, int Kana, int Hiragana, int ChineseMarkers)
+    internal readonly record struct Evidence(int Han, int Kana, int Hiragana, int ChineseMarkers, int Grammar)
     {
         internal bool IsChineseDialogue(string text)
         {
@@ -116,7 +121,13 @@ internal static class MangaTranslationSource
             if (Kana == 0) return false;
             if (Han > 0)
             {
-                // 引用中文的日语句仍有实际助词或送假名。不要把中文句中的单个误读当成日语。
+                // 助词引出的中文引语并不是整句的句尾。保留引号，避免把引语里的语气词当成全句证据。
+                if (Hiragana > 0 && ChineseMarkers > 0 && HasQuotedPhrase(text)) return true;
+                // 中文多列对白有时仅中间一小段被误读成假名。必须同时有汉字上下文和中文句尾语气。
+                ReadOnlySpan<char> sentence = text.AsSpan().TrimEnd("。！？!?…~～");
+                if (Han >= Kana * 2 && ChineseMarkers > 0 && "嗎吗嘛吧呢啦".Contains(sentence[^1]) &&
+                    sentence.Length >= 3 && sentence[0] is >= '一' and <= '龥' && sentence[^2] is >= '一' and <= '龥')
+                    return false;
                 if (Hiragana >= 2) return true;
                 if (ChineseMarkers > 0) return false;
                 ReadOnlySpan<char> clause = text.AsSpan().TrimEnd("。！？!?…ー」』");
@@ -139,6 +150,14 @@ internal static class MangaTranslationSource
             return inBubble && (word is "ハイ" or "ウン" or "イヤ" or "ダメ" or "ナニ" ||
                 text.AsSpan().ContainsAny('?', '？') || HasVariedKatakana(word));
         }
+    }
+
+    private static bool HasQuotedPhrase(ReadOnlySpan<char> text)
+    {
+        int quote = text.IndexOfAny("「『“\"");
+        if (quote < 1 || !"はがをにでとの".Contains(text[quote - 1])) return false;
+        char closing = text[quote] switch { '「' => '」', '『' => '』', '“' => '”', _ => '"' };
+        return text[(quote + 1)..].IndexOf(closing) > 0;
     }
 
     // 去除促音、长音和重复音节的影响，泡内有多种完整假名的词比拉长的拟声更可信。

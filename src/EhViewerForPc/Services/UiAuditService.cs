@@ -127,6 +127,9 @@ public static class UiAuditService
             foreach (var control in window.GetVisualDescendants().Where(v => v is Button or ComboBox or TextBox or Slider or CheckBox).OfType<Control>())
             {
                 if (!control.IsEffectivelyVisible || control.Bounds.Width <= 0) continue;
+                if (scenario.StartsWith("settings-", StringComparison.Ordinal) &&
+                    control is Button { Content: "保存设置" or "保存位置" or "保存设置（不搬迁）" or "保存并搬迁下载" })
+                    throw new InvalidOperationException($"{name} 仍显示旧版保存按钮。");
                 var point = control.TranslatePoint(default, window);
                 if (point is not { } p || p.Y >= window.ClientSize.Height || p.Y + control.Bounds.Height <= 0) continue;
                 if (p.X < -1 || p.X + control.Bounds.Width > window.ClientSize.Width + 1)
@@ -176,6 +179,7 @@ public static class UiAuditService
             shell.Downloads.SyncAll();
             shell.Downloads.ApplyArchive([new DownloadArchiveEntry { Gid = 912347, Title = "合成已完成任务", PageCount = 128, TotalBytes = 268435456, FinishedUtc = "2026-11-12T00:00:00Z", FolderPath = root }]);
         }
+        string[] settingsNames = ["account", "network", "browse", "downloads", "reader", "library", "maintenance"];
         async Task Document(DocumentPage page, string name, string variant)
         {
             if (page.Title.Length == 0) page.Title = name switch { "archive" => "归档下载", "torrent" => "种子", "web-login" => "登录账号", _ => "详情" };
@@ -251,15 +255,14 @@ public static class UiAuditService
             shell.Navigate("settings"); await Task.Delay(250);
             var settingsPage = window.GetVisualDescendants().OfType<SettingsPage>().FirstOrDefault();
             var categories = settingsPage?.FindControl<TabStrip>("SettingsCategories");
-            string[] names = ["account", "network", "browse", "downloads", "reader", "library", "maintenance"];
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < settingsNames.Length; i++)
             {
                 if (categories is not null) categories.SelectedIndex = i;
-                else report.Uncovered.Add("settings-" + names[i] + ": SettingsCategories not found");
+                else report.Uncovered.Add("settings-" + settingsNames[i] + ": SettingsCategories not found");
                 await Task.Delay(120);
                 if (window.Shell?.Settings.SelectedCategoryIndex != i)
-                    report.Uncovered.Add("settings-" + names[i] + ": category " + i + " was not selected");
-                if (names[i] == "network")
+                    report.Uncovered.Add("settings-" + settingsNames[i] + ": category " + i + " was not selected");
+                if (settingsNames[i] == "network")
                 {
                     int savedMode = shell.Settings.ProxyModeIndex;
                     shell.Settings.ProxyModeIndex = (int)ProxyMode.Auto;
@@ -270,7 +273,7 @@ public static class UiAuditService
                 }
                 else
                 {
-                    await Capture("settings-" + names[i], variant);
+                    await Capture("settings-" + settingsNames[i], variant);
                 }
             }
 
@@ -380,10 +383,18 @@ public static class UiAuditService
             window.Height = height;
             window.SetPaneOpenForAudit(width > 920);
             shell.Navigate("settings");
-            shell.Settings.SelectedCategoryIndex = 6;
-            await Capture("settings-maintenance", FormattableString.Invariant($"{themeName}-{width:0}x{height:0}"));
+            string size = FormattableString.Invariant($"{themeName}-{width:0}x{height:0}");
+            for (int i = 0; i < settingsNames.Length; i++)
+            {
+                shell.Settings.SelectedCategoryIndex = i;
+                await Capture("settings-" + settingsNames[i], size);
+                var tabs = window.GetVisualDescendants().OfType<SettingsPage>()
+                    .FirstOrDefault(page => page.IsEffectivelyVisible)?.FindControl<TabStrip>("SettingsCategories");
+                if (tabs?.SelectedIndex != i)
+                    throw new InvalidOperationException($"{size} 未切换至设置分类 {settingsNames[i]}。");
+            }
             await Document(new MangaTranslationSettingsPage(shell.MangaTranslationSettings),
-                "settings-manga-translation", FormattableString.Invariant($"{themeName}-{width:0}x{height:0}"));
+                "settings-manga-translation", size);
             using var detail = new OnlineGalleryViewModel(AppServices.Current, shell, summary);
             detail.ApplyDetails(details);
             detail.Presentation.CoverRequest = shell.Library.SnapshotAllWorks().First(g => g.CanRead).CoverRequest;

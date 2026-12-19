@@ -248,15 +248,15 @@ public sealed class TrayIntegrationTests
         Assert.True(fixture.Services.Settings.CloseToTray);
         using var editor = new SettingsViewModel(fixture.Services);
         fixture.Services.Settings.CloseToTray = false;
-        editor.Apply();
+        editor.RightToLeft = !editor.RightToLeft;
         Assert.False(fixture.Services.Settings.CloseToTray);
         editor.RefreshSources(); Assert.False(editor.CloseToTray);
-        editor.CloseToTray = true; editor.Apply();
+        editor.CloseToTray = true;
         Assert.True(fixture.Services.Settings.CloseToTray);
         var store = new SettingsStore(fixture.Services.Paths);
         Assert.True(store.Save(fixture.Services.Settings, out _));
         Assert.True(store.Load(out _).CloseToTray);
-        editor.CloseToTray = false; editor.Apply();
+        editor.CloseToTray = false;
         Assert.True(store.Save(fixture.Services.Settings, out _));
         Assert.False(store.Load(out _).CloseToTray);
     }
@@ -292,7 +292,7 @@ public sealed class TrayIntegrationTests
             Assert.True(position.X >= 0 && position.X + toggle.Bounds.Width <= width);
             toggle.IsChecked = false;
             Assert.False(editor.CloseToTray);
-            editor.Apply(); Assert.False(fixture.Services.Settings.CloseToTray);
+            Assert.False(fixture.Services.Settings.CloseToTray);
         }
         finally { window.Close(); }
     }

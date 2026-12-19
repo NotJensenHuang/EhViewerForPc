@@ -17,6 +17,7 @@ public sealed partial class AppServices : IDisposable
     private bool _disposed;
     private readonly object _settingsSaveGate = new();
     private long _settingsRevision;
+    private (int Megabytes, int Days)? _cachePolicy;
 
     private AppServices(AppPaths paths, AppSettings settings, Func<AppSettings, EhClient>? createOnline = null, Action<string>? recycleDirectory = null)
     {
@@ -106,7 +107,6 @@ public sealed partial class AppServices : IDisposable
     public void ApplySettings(AppSettings settings)
     {
         Settings = settings;
-        if (!settings.ImageSearch.Enabled) ImageSearch?.Cancel();
         ImageSearch?.ApplySettings();
         ImageMemoryBudget.Configure(settings.PageCacheMegabytes);
         Images.MaxMegapixels = settings.MaxDecodeMegapixels;
@@ -115,7 +115,12 @@ public sealed partial class AppServices : IDisposable
 
         // A smaller disk budget must take effect immediately, not after the next
         // batch of writes.
-        OnlineImages.ApplyPolicy();
+        var policy = (settings.OnlineCacheMegabytes, settings.OnlineCacheDays);
+        if (_cachePolicy != policy)
+        {
+            _cachePolicy = policy;
+            OnlineImages.ApplyPolicy();
+        }
     }
 
     public bool TrySaveSettings(out string? error)
@@ -245,8 +250,39 @@ public sealed partial class AppServices : IDisposable
         }
     }
 
-    private LibrarySource RegisterDownloadSource(string root)
+    internal string? CheckSourceRegistration(string root)
     {
+        if (!Settings.ImageSearch.Enabled) return null;
+        return CheckIndexDirectory(Settings.ImageSearch.StorageDirectory,
+            Settings.Sources.Append(new LibrarySource { RootPath = AppSettings.NormalizeRoot(root) }));
+    }
+
+    internal string? CheckIndexDirectory(string configured, IEnumerable<LibrarySource> sources)
+    {
+        try
+        {
+            string path = configured.Length == 0 ? Path.Combine(Paths.BaseDirectory, "image-search") : configured;
+            if (!PathIdentity.HasValidDirectorySyntax(path) || File.Exists(path)) throw new ArgumentException();
+            LocalImageSearchService.ValidateStorage(path, sources);
+            return null;
+        }
+        catch (InvalidOperationException ex) { return ex.Message; }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return "请填写完整、可用的图片索引目录，或留空使用默认位置。";
+        }
+    }
+
+    private LibrarySource? RegisterDownloadSource(string root)
+    {
+        // 启动时也会注册，创建目录期间用户还可能切换索引位置。
+        if (CheckSourceRegistration(root) is { } error)
+        {
+            Log.Warn("未注册下载目录：" + error);
+            Settings.Download.AddAsSource = false;
+            TrySaveSettings(out _);
+            return null;
+        }
         LibrarySource source = Settings.AddSource(root, "下载目录");
         TrySaveSettings(out _);
         return source;

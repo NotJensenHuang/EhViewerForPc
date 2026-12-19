@@ -270,17 +270,21 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
     {
         try
         {
-            if (Path.IsPathFullyQualified(path))
+            // GetFullPath 可能先折叠末尾的点，必须校验原始输入。
+            if (PathIdentity.HasValidDirectorySyntax(path))
             {
                 string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-                if (IsLocalDirectory(full)) return full;
+                if (IsLocalDirectoryOnDisk(full)) return full;
             }
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException) { }
         throw new MangaTranslationException(error);
     }
 
-    internal static bool IsLocalDirectory(string path)
+    internal static bool IsLocalDirectory(string path) =>
+        PathIdentity.HasValidDirectorySyntax(path) && IsLocalDirectoryOnDisk(path);
+
+    private static bool IsLocalDirectoryOnDisk(string path)
     {
         string? root = Path.GetPathRoot(path);
         if (root is null) return false;
@@ -291,7 +295,6 @@ internal sealed class MangaTranslationBackendService(AppPaths paths) : IDisposab
         string current = root;
         foreach (string segment in path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || segment.EndsWith(' ') || segment.EndsWith('.')) return false;
             current = Path.Combine(current, segment);
             try
             {

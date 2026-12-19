@@ -96,10 +96,12 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         Settings = new SettingsViewModel(services);
         Settings.RefreshDownloadPathsRequested += Downloads.RefreshLocalPaths;
         Settings.BackupMerged += RefreshAfterBackup;
+        Settings.SourcesChanged += Library.ReloadSourcesAsync;
+        Settings.FavoriteNamesChanged += Favorites.RefreshFavoriteNames;
         Downloads.DefaultLabelChanged += (oldName, newName) =>
         {
             if (Settings.DefaultDownloadLabel.Equals(oldName, StringComparison.OrdinalIgnoreCase))
-                Settings.DefaultDownloadLabel = newName;
+                Settings.RefreshDefaultDownloadLabel(newName);
         };
         MangaTranslationSettings = new MangaTranslationSettingsViewModel(services);
         Settings.AccountChanged += (_, _) => RaiseAccount();
@@ -582,6 +584,8 @@ public sealed partial class ShellViewModel : ObservableObject, IOnlineHost, IDis
         Library.Dispose();
         Settings.RefreshDownloadPathsRequested -= Downloads.RefreshLocalPaths;
         Settings.BackupMerged -= RefreshAfterBackup;
+        Settings.SourcesChanged -= Library.ReloadSourcesAsync;
+        Settings.FavoriteNamesChanged -= Favorites.RefreshFavoriteNames;
         Settings.Dispose();
         MangaTranslationSettings.Dispose();
         Online.Dispose(); Favorites.Dispose();

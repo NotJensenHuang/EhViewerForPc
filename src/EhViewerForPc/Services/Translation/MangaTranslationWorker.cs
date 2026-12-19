@@ -489,10 +489,12 @@ internal static class MangaTranslationWorker
     {
         var text = new StringBuilder(480);
         // 手动强制翻译的中文区块也不能成为下一页自动翻译的日语语境。
-        bool chinesePage = MangaTranslationSource.HasChineseContext(response.Regions, static region => region.SourceText);
+        bool chinesePage = MangaTranslationSource.HasChineseContext(response.Regions, static region => region.SourceText,
+            static region => region.ParallelText);
         IEnumerable<MangaTranslationRegion> regions = response.Regions.Where(region =>
             !region.SkippedByLanguage && MangaTranslationSource.Classify(region.SourceText, chinesePage,
-                region.BubbleInterior is not null || HasBubble(region.SourceRegionIds, response.OcrObservations)) == MangaTranslationRegionReview.None);
+                region.BubbleInterior is not null || HasBubble(region.SourceRegionIds, response.OcrObservations),
+                region.ParallelText) == MangaTranslationRegionReview.None);
         if (sourceOnly) regions = regions.Where(static region => HasReferenceText(region.SourceText));
         foreach (MangaTranslationRegion region in regions.TakeLast(3))
         {
@@ -547,12 +549,14 @@ internal static class MangaTranslationWorker
         if (automatic)
         {
             // 先填入所有跳过区块，前后文译者也能看到后方对白的最终语言判定。
-            bool chinesePage = MangaTranslationSource.HasChineseContext(ocr.Regions, static region => region.Text);
+            bool chinesePage = MangaTranslationSource.HasChineseContext(ocr.Regions, static region => region.Text,
+                static region => region.ParallelText);
             for (int i = 0; i < regions.Length; i++)
             {
                 MangaOcrRegion region = ocr.Regions[i];
                 MangaTranslationRegionReview review = MangaTranslationSource.Classify(region.Text, chinesePage,
-                    region.BubbleInterior is not null || region.BubbleInstanceId.HasValue || HasBubble(region.SourceRegionIds, ocr.Observations));
+                    region.BubbleInterior is not null || region.BubbleInstanceId.HasValue || HasBubble(region.SourceRegionIds, ocr.Observations),
+                    region.ParallelText);
                 if (review != MangaTranslationRegionReview.None)
                     regions[i] = MakeRegion(i, region, region.Text.Trim(), "", review, null);
             }
@@ -629,8 +633,10 @@ internal static class MangaTranslationWorker
         {
             Id = index + 1,
             SourceRegionIds = region.SourceRegionIds,
+            ParallelText = region.ParallelText,
             BubbleInterior = region.BubbleInterior,
             BalancedBubbleInterior = region.BalancedBubbleInterior,
+            Paper = region.Paper,
             Review = review,
             RejectedOutput = rejectedOutput is { Length: > 0 } ? PrefixWithoutSplittingSurrogates(rejectedOutput, 512).ToString() : null,
         };

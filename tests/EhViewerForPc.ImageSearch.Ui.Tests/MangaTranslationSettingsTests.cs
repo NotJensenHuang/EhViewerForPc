@@ -79,6 +79,44 @@ public sealed class MangaTranslationSettingsTests
     }
 
     [AvaloniaFact]
+    public async Task ModelDirectoryCommitsOnFocusLossAndRejectsOverlappingPaths()
+    {
+        using var fixture = new SettingsFixture();
+        using var editor = new MangaTranslationSettingsViewModel(fixture.Services);
+        using var page = new MangaTranslationSettingsPage(editor);
+        var window = new Window { Width = 540, Height = 420, Content = page };
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var input = page.GetVisualDescendants().OfType<TextBox>()
+                .Single(box => AutomationProperties.GetAutomationId(box) == "MangaTranslation.ModelDirectory");
+            Assert.DoesNotContain(page.GetVisualDescendants().OfType<Button>(), b => b.Content is "保存位置");
+            var settings = fixture.Services.Settings;
+            var original = settings.MangaTranslationModelDirectory;
+            string target = original + "-new";
+            input.Focus();
+            input.Text = target;
+            Assert.Equal(original, settings.MangaTranslationModelDirectory);
+            page.GetVisualDescendants().OfType<ComboBox>().Single().Focus();
+            Assert.Equal(target, settings.MangaTranslationModelDirectory);
+            Assert.False(Directory.Exists(target));
+
+            editor.ModelDirectory = fixture.Services.Downloads.RootPath;
+            editor.CommitDirectory();
+            Assert.True(editor.HasDirectoryError);
+            Assert.Equal(target, settings.MangaTranslationModelDirectory);
+            await editor.RestoreDefaultDirectoryCommand.ExecuteAsync(null);
+            Assert.False(editor.HasDirectoryError);
+            Assert.Equal("", settings.MangaTranslationModelDirectory);
+            editor.ModelDirectory = target;
+            editor.Dispose();
+            Assert.Equal(target, settings.MangaTranslationModelDirectory);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
     public void SettingsPageShowsOnlyTheModelPicker()
     {
         using var fixture = new SettingsFixture(writeLegacyLanguage: true);

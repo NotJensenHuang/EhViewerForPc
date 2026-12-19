@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2026-12-19 设置自动生效，改进中日对照翻译与原位排版
+
+- `SettingsPage.axaml`、`SettingsViewModel.Changes.cs`、`MainWindow.axaml.cs` 移除统一保存，开关和选项即时应用，文本与滑块合并提交，离页或关闭时处理待提交修改。
+- `SettingsViewModel.Sources.cs`、`ShellViewModel.cs` 即时同步数据源及检索范围，停用或移除下载源时关闭自动入库。
+- `AppServices.cs`、`SettingsViewModel.Sources.cs` 启用图片检索后，在自动注册和搬迁下载源前检查索引目录冲突。
+- `UiAuditService.cs` 在深浅主题和四档边界尺寸检查七个设置分类及漫画翻译设置，检测旧保存按钮。见[设置验证](设置即时生效与集成验证-2026-12-19.md)。
+- `SettingsViewModel.cs`、`DownloadManager.cs` 仅在下载位置变化后单独确认是否搬迁，提高画廊并发上限时补充运行中的队列。
+- `SettingsViewModel.Changes.cs`、`TagTranslationService.cs` 分项校验代理、DoH、hosts 与标签库地址，避免旧请求覆盖新地址。
+- `MangaTranslationSettingsPage.axaml`、`MangaTranslationSettingsViewModel.cs` 去掉「保存位置」，选择或完成输入后校验模型目录。
+- `MangaOcr.ParallelText.cs`、`MangaTranslationSource.cs`、`MangaTranslationWorker.cs` 区分相邻的日文与已有中文，结合引语和句尾判断混排对白。
+- `MangaOcrBubble.cs`、`MangaTranslationOverlay.cs` 利用浅色纸面排字，按实际字形复核最小字号，避让图线并在安全范围内补遮标签边缘原字。见[真实样本复测](真实漫画自动翻译与原位排版复测-2026-12-19.md)。
+
 ## 2026-12-19 自动翻译整本跳过明确标注的中文作品
 
 - `ReaderLanguage.cs`、`ReaderSources.cs` 汇总当前副本和在线详情的语言证据，遇到双语、冲突、无标签或仅有汉化组署名时保留逐页识别。

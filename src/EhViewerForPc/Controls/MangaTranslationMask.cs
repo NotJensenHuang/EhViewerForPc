@@ -82,13 +82,13 @@ internal sealed class MangaTranslationMask(Rect bounds, MangaOcrPoint[] polygon)
         return positive || negative;
     }
 
-    public void Draw(DrawingContext context, Rect cover)
+    public void Draw(DrawingContext context, Rect cover, IBrush paper)
     {
         Rect clipped = Bounds.Intersect(cover);
         if (clipped.Width <= 0 || clipped.Height <= 0) return;
         if (_rectangular)
         {
-            context.FillRectangle(Brushes.White, clipped);
+            context.FillRectangle(paper, clipped);
             return;
         }
 
@@ -105,6 +105,6 @@ internal sealed class MangaTranslationMask(Rect bounds, MangaOcrPoint[] polygon)
             _geometry = shape;
         }
         using var clip = context.PushClip(clipped);
-        context.DrawGeometry(Brushes.White, null, _geometry);
+        context.DrawGeometry(paper, null, _geometry);
     }
 }

@@ -128,7 +128,7 @@ public sealed class TagTranslationService
             _settings.Online.TagTranslationVersion = database.Version;
             _settings.Online.TagTranslationUpdatedUtc = database.UpdatedUtc;
             _settings.Online.TagTranslationCount = database.Count;
-            _settings.Online.TagTranslationUrl = target;
+            // 地址由设置页提交。请求在途时用户可能已修改地址，这里只更新已安装的数据库信息。
 
             string status = $"已更新 {database.Count:N0} 条（v{database.Version}）";
             SetStatus(status);

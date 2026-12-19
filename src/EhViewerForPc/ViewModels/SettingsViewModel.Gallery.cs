@@ -15,7 +15,7 @@ public sealed partial class SettingsViewModel
 
         var rule = new FilterRule { Text = term, Target = target };
         rules.Add(rule);
-        Filters.Add(new FilterRuleViewModel(rule.Clone()));
+        AddFilterRow(rule);
         OnPropertyChanged(nameof(HasFilters));
         FilterStatus = $"已加入本机过滤 · {term}";
         _services.TrySaveSettings(out _);

@@ -578,6 +578,20 @@ public sealed partial class DownloadManager : IDisposable
 
     // ------------------------------------------------------------------ pump
 
+    /// <summary>提高并发时为正在运行的队列补位。降低上限只影响后续调度，不中断在途任务。</summary>
+    public void SetTaskConcurrency(int limit)
+    {
+        limit = Math.Clamp(limit, 1, 8);
+        bool fillSlots;
+        lock (_gate)
+        {
+            // 禁用自动继续时，启动恢复的待下载任务仍须等待用户操作。
+            fillSlots = limit > _settings.Download.MaxConcurrentTasks && _activeTasks > 0;
+            _settings.Download.MaxConcurrentTasks = limit;
+        }
+        if (fillSlots) SchedulePump();
+    }
+
     private bool CanStartDownloadLocked(DownloadTask task)
     {
         if (task.State != DownloadState.Pending || task.GalleryUnavailable || _cancellations.ContainsKey(task.Id) ||

@@ -27,25 +27,26 @@ public sealed class ApplicationStateTests : IDisposable
         _services.Settings.AddSource(Path.Combine(_root, "added"));
         _services.Settings.DefaultReadingMode = ReadingMode.Continuous;
         _services.Settings.ImageQuality = ImageQuality.Resampled;
-        editor.Apply();
+        editor.CloseToTray = !editor.CloseToTray;
         Assert.Single(_services.Settings.Sources);
         Assert.Equal(ReadingMode.Continuous, _services.Settings.DefaultReadingMode);
         Assert.Equal(ImageQuality.Resampled, _services.Settings.ImageQuality);
         editor.ModeIndex = (int)ReadingMode.Double;
-        editor.Apply();
         Assert.Equal(ReadingMode.Double, _services.Settings.DefaultReadingMode);
     }
 
     [Fact]
-    public void UnsavedSourceDraftDoesNotMutateRegisteredSources()
+    public void SourceEditsTakeEffectImmediately()
     {
         var editor = new SettingsViewModel(_services);
         editor.AddSource(Path.Combine(_root, "draft"));
-        Assert.Empty(_services.Settings.Sources);
+        var source = Assert.Single(_services.Settings.Sources);
         editor.RefreshSources();
-        Assert.Single(editor.Sources);
-        editor.Apply();
-        Assert.Single(_services.Settings.Sources);
+        var row = Assert.Single(editor.Sources);
+        row.Enabled = false;
+        Assert.False(source.Enabled);
+        editor.RemoveSource(row);
+        Assert.Empty(_services.Settings.Sources);
     }
 
     [Fact]
@@ -122,7 +123,7 @@ public sealed class ApplicationStateTests : IDisposable
             editor.ProxyModeIndex = Array.IndexOf(editor.ProxyModeLabels, "站点直连");
             Assert.False(editor.IsManualProxy);
             Assert.False(editor.CanProxyImages);
-            editor.Apply();
+            Assert.Equal(ProxyMode.EhDirect, _services.Settings.Network.ProxyMode);
         }
 
         var store = new SettingsStore(_services.Paths);
@@ -148,7 +149,6 @@ public sealed class ApplicationStateTests : IDisposable
         var legacy = new AppSettings { SchemaVersion = 4, ImageQuality = ImageQuality.Original };
         Assert.Equal(ImageQuality.Resampled, legacy.Normalize().ImageQuality);
         var editor = new SettingsViewModel(_services) { ResampledWidthIndex = 3 };
-        editor.Apply();
         Assert.Equal(1600, _services.Settings.ResampledWidth);
         Assert.Equal(ImageQuality.Resampled, _services.Settings.ImageQuality);
     }
@@ -179,8 +179,8 @@ public sealed class ApplicationStateTests : IDisposable
         string destination = Path.Combine(_root, "moved");
         editor.DownloadDirectoryMode = 1;
         editor.SetDownloadRoot(destination);
-        Assert.Equal("保存并搬迁下载", editor.SaveLabel);
-        Assert.True(await editor.ApplyAsync(), editor.DownloadStatus);
+        Assert.Equal("确认搬迁下载", editor.DownloadDirectoryAction);
+        Assert.True(await editor.ChangeDownloadDirectoryAsync(), editor.DownloadStatus);
         Assert.False(editor.IsSaving);
         Assert.False(editor.IsDownloadRootChanged);
         Assert.Equal(destination, _services.Downloads.RootPath);
@@ -202,8 +202,8 @@ public sealed class ApplicationStateTests : IDisposable
         File.WriteAllText(Path.Combine(target, "existing.bin"), "existing data");
         editor.SetDownloadRoot(target);
         Assert.Equal(0, editor.DownloadDirectoryMode);
-        Assert.Equal("保存设置（不搬迁）", editor.SaveLabel);
-        Assert.True(await editor.ApplyAsync(), editor.DownloadStatus);
+        Assert.Equal("更改下载位置（不搬迁）", editor.DownloadDirectoryAction);
+        Assert.True(await editor.ChangeDownloadDirectoryAsync(), editor.DownloadStatus);
         Assert.Null(editor.LastMovedRoot);
         Assert.Equal(oldRoot, editor.PreviousDownloadRoot);
         Assert.Equal(target, _services.Downloads.RootPath);
@@ -214,7 +214,7 @@ public sealed class ApplicationStateTests : IDisposable
     }
 
     [Fact]
-    public void CachedPageRefreshesEffectiveImageSettingsWithoutDiscardingDrafts()
+    public void CachedPageRefreshesEffectiveImageSettingsAfterImmediateEdits()
     {
         var editor = new SettingsViewModel(_services);
         _services.Settings.ResampledWidth = 2400;
@@ -227,7 +227,7 @@ public sealed class ApplicationStateTests : IDisposable
         editor.ResampledWidthIndex = 0;
         _services.Settings.ResampledWidth = 1600;
         editor.RefreshSources();
-        Assert.Equal(0, editor.ResampledWidthIndex);
+        Assert.Equal(3, editor.ResampledWidthIndex);
     }
 
     public void Dispose() { _services.Dispose(); Directory.Delete(_root, true); }

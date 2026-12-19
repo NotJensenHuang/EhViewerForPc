@@ -694,11 +694,14 @@ public sealed class ImageSearchIntegrationTests
         Assert.Contains(hits, hit => hit.FilePath == path && hit.MtimeTicks == File.GetLastWriteTimeUtc(path).Ticks);
     }
 
-    [AvaloniaFact]
-    public async Task ShutdownCancelsAnIndexWaitingForSharedImageMemory()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShutdownOrDisablingCancelsAnIndexWaitingForSharedImageMemory(bool disable)
     {
-        using var scope = new Fixture(); var copies = scope.CreateCopies();
-        scope.Services.Settings.ImageSearch.Enabled = true;
+        using var scope = new Fixture();
+        var copies = scope.CreateCopies();
+        using var editor = new SettingsViewModel(scope.Services) { ImageSearchEnabled = true };
         long before = ImageMemoryBudget.UsedBytes;
         Assert.True(ImageMemoryBudget.TryReserveIndex(ImageMemoryBudget.IndexLimitBytes, out var occupied));
         using var reservation = occupied;
@@ -707,8 +710,11 @@ public sealed class ImageSearchIntegrationTests
         var timeout = DateTime.UtcNow.AddSeconds(10);
         while (scope.Services.ImageSearch.BuildStatus?.Message != "正在等待可用图像内存…" && DateTime.UtcNow < timeout) await Task.Delay(10);
         Assert.Equal("正在等待可用图像内存…", scope.Services.ImageSearch.BuildStatus?.Message);
-        scope.Services.ImageSearch.Dispose();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => build);
+        editor.CloseToTray = !editor.CloseToTray;
+        Assert.True(scope.Services.ImageSearch.IsBuilding);
+        if (disable) editor.ImageSearchEnabled = false;
+        else scope.Services.ImageSearch.Dispose();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => build.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(before + ImageMemoryBudget.IndexLimitBytes, ImageMemoryBudget.UsedBytes);
         occupied!.Dispose();
         Assert.Equal(before, ImageMemoryBudget.UsedBytes);
@@ -1074,7 +1080,7 @@ public sealed class ImageSearchIntegrationTests
         Assert.True(condition(), "The headless navigation did not finish.");
     }
     [AvaloniaFact]
-    public async Task DisabledFeatureAndDraftSettingsNeverCreateAnIndex()
+    public async Task ChangingIndexSettingsTakesEffectWithoutBuildingAnIndex()
     {
         using var scope = new Fixture();
         Assert.False(scope.Services.Settings.ImageSearch.Enabled);
@@ -1083,9 +1089,6 @@ public sealed class ImageSearchIntegrationTests
         Assert.False(Directory.Exists(scope.Services.ImageSearch.DirectoryPath));
         using var settings = new SettingsViewModel(scope.Services);
         settings.ImageSearchEnabled = true; settings.ImageSearchProbeIndex = 2;
-        Assert.False(scope.Services.Settings.ImageSearch.Enabled);
-        Assert.Equal(16, scope.Services.Settings.ImageSearch.NProbe);
-        settings.Apply();
         Assert.True(scope.Services.Settings.ImageSearch.Enabled); Assert.Equal(64, scope.Services.Settings.ImageSearch.NProbe);
         Assert.False(Directory.Exists(scope.Services.ImageSearch.DirectoryPath));
     }

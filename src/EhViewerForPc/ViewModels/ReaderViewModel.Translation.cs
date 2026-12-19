@@ -305,6 +305,8 @@ public sealed partial class ReaderViewModel
                         SafeTextBounds = safeTextBounds,
                         BalancedTextBounds = balancedBounds,
                         SourceMasks = sourceMasks,
+                        PaperGray = region.Paper?.Gray,
+                        PaperObstacles = region.Paper?.Obstacles,
                     });
                 }
             }
@@ -599,7 +601,7 @@ public sealed partial class ReaderViewModel
         // 气泡只决定文字能扩排到哪里。没有气泡或避让失败时仍应逐框遮字，保留列间原画。
         sourceMasks = masks;
         coveredObservations.UnionWith(region.SourceRegionIds);
-        Rect? area = GetBounds(region.BubbleInterior);
+        Rect? area = GetBounds(region.BubbleInterior ?? region.Paper?.Bounds);
         balanced = GetBounds(region.BalancedBubbleInterior);
 
         foreach (MangaOcrObservation observation in page.OcrObservations)

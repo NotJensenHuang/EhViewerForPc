@@ -947,7 +947,7 @@ public static class UiSmokeService
             updatedShell.Settings.RefreshSources();
             updatedShell.Settings.SetDownloadRoot(targetRoot);
             updatedShell.Settings.DownloadDirectoryMode = 1;
-            bool saved = await updatedShell.Settings.ApplyAsync(async _ => await viewModel.ReloadAfterRelocationAsync(oldRoot, targetRoot));
+            bool saved = await updatedShell.Settings.ChangeDownloadDirectoryAsync(() => viewModel.ReloadAfterRelocationAsync(oldRoot, targetRoot));
             var after = viewModel.SnapshotAllWorks().FirstOrDefault(g => g.FolderPath == Path.Combine(targetRoot, "anonymous-book"));
             succeeded &= saved && File.Exists(Path.Combine(targetRoot, "label", "680000-move-test", "00000001.png")) &&
                 !Directory.Exists(oldRoot) && viewModel.Services.Settings.Sources.Any(s => s.Id == sourceId && s.RootPath == targetRoot) &&

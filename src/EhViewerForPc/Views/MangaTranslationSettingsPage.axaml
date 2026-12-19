@@ -10,19 +10,17 @@
       <Border Classes="settings-row">
         <StackPanel Spacing="10">
           <SelectableTextBlock Text="模型目录" FontWeight="SemiBold" />
-          <TextBox Text="{Binding ModelDirectory, Mode=TwoWay}" IsEnabled="{Binding CanEditDirectory}"
+          <TextBox LostFocus="OnDirectoryLostFocus" KeyDown="OnDirectoryKeyDown" Text="{Binding ModelDirectory, Mode=TwoWay}" IsEnabled="{Binding CanEditDirectory}"
                    AutomationProperties.Name="漫画翻译模型目录" AutomationProperties.AutomationId="MangaTranslation.ModelDirectory" />
           <WrapPanel Classes="actions">
             <Button Content="选择目录…" Click="OnPickDirectory" IsEnabled="{Binding CanEditDirectory}"
                     AutomationProperties.AutomationId="MangaTranslation.PickDirectory" />
-            <Button Content="保存位置" Command="{Binding SaveDirectoryCommand}" IsEnabled="{Binding CanSaveDirectory}"
-                    AutomationProperties.AutomationId="MangaTranslation.SaveDirectory" />
             <Button Content="恢复默认位置" Command="{Binding RestoreDefaultDirectoryCommand}" IsEnabled="{Binding CanEditDirectory}"
                     AutomationProperties.AutomationId="MangaTranslation.RestoreDirectory" />
           </WrapPanel>
           <SelectableTextBlock Text="切换位置会保留原目录的模型文件。"
                                Classes="caption" TextWrapping="Wrap" />
-          <SelectableTextBlock Text="保存新位置后，资源检查将使用该目录。"
+          <SelectableTextBlock Text="按回车或移开焦点后校验并切换目录。"
                                Classes="caption" TextWrapping="Wrap" IsVisible="{Binding HasUnsavedDirectory}" />
           <SelectableTextBlock Text="{Binding DirectoryError}" IsVisible="{Binding HasDirectoryError}"
                                Foreground="{DynamicResource AppWarningBrush}" TextWrapping="Wrap"

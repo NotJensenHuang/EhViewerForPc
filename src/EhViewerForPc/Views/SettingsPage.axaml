@@ -5,10 +5,7 @@
              x:Class="EhViewerForPc.Views.SettingsPage"
              x:DataType="vm:SettingsViewModel">
   <Grid RowDefinitions="Auto,*,Auto" Background="Transparent">
-    <!-- Page header: one category bar and the single page-level action. The
-         section title itself comes from the shell header, so it is not repeated
-         here. -->
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="24,12,24,6">
+    <Grid Grid.Row="0" Margin="24,12,24,6">
       <TabStrip x:Name="SettingsCategories" ItemsSource="{Binding Categories}"
                 SelectedIndex="{Binding SelectedCategoryIndex, Mode=TwoWay}"
                 AutomationProperties.Name="设置类别">
@@ -25,11 +22,9 @@
           </ItemsPanelTemplate>
         </TabStrip.ItemsPanel>
       </TabStrip>
-      <Button Grid.Column="1" Classes="accent" Content="{Binding SaveLabel}" Click="OnApplyAll"
-              IsEnabled="{Binding !IsSaving}" VerticalAlignment="Center" />
     </Grid>
 
-    <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer IsEnabled="{Binding !IsSaving}" x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
       <StackPanel MaxWidth="1040" Margin="24,6,24,24" Spacing="18">
 
         <!-- ============================================================ 账号 -->
@@ -170,6 +165,8 @@
             <TextBox Text="{Binding HostsOverride}" AcceptsReturn="True" MaxHeight="110"
                      PlaceholderText="自定义 hosts（每行：域名 IP）" AutomationProperties.Name="自定义 hosts" />
           </Border>
+          <SelectableTextBlock Text="{Binding NetworkError}" Foreground="{DynamicResource AppWarningBrush}"
+                               IsVisible="{Binding !!NetworkError.Length}" TextWrapping="Wrap" />
           <controls:SettingsRow Header="连接检查" Description="{Binding NetworkStatus}">
             <controls:SettingsRow.Action>
               <Button Content="测试连接" Command="{Binding TestNetworkCommand}" />
@@ -327,7 +324,7 @@
               <DataTemplate x:DataType="vm:FavoriteSlotRowViewModel">
                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,14,8" Width="230">
                   <SelectableTextBlock Text="{Binding SlotLabel}" Classes="caption" Width="52" VerticalAlignment="Center" />
-                  <TextBox Text="{Binding Name}" Width="166" />
+                  <TextBox Text="{Binding Name}" MaxLength="32" Width="166" />
                 </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -355,6 +352,9 @@
               <ComboBox ItemsSource="{Binding DownloadDirectoryModes}" SelectedIndex="{Binding DownloadDirectoryMode}"
                         HorizontalAlignment="Stretch" AutomationProperties.Name="下载目录变更方式" />
               <SelectableTextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding DownloadDirectoryHint}" />
+              <Button Content="{Binding DownloadDirectoryAction}" Click="OnChangeDownloadDirectory"
+                      IsVisible="{Binding IsDownloadRootChanged}" Classes="accent"
+                      AutomationProperties.AutomationId="Settings.ChangeDownloadDirectory" />
             </StackPanel>
           </Border>
           <controls:SettingsRow Header="注册与元数据" Description="下载完成后可被本地库直接读取。">
@@ -378,7 +378,7 @@
               <ToggleSwitch IsChecked="{Binding RefreshAfterDownload}" OnContent="" OffContent="" AutomationProperties.Name="自动更新本地库" />
             </controls:SettingsRow.Action>
           </controls:SettingsRow>
-          <controls:SettingsRow Header="并发画廊">
+          <controls:SettingsRow Header="并发画廊" Description="提高上限会补充正在下载的队列，降低上限不会中断当前任务。">
             <controls:SettingsRow.Action>
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <Slider Width="240" Minimum="1" Maximum="8" TickFrequency="1" IsSnapToTickEnabled="True"
@@ -387,7 +387,7 @@
               </StackPanel>
             </controls:SettingsRow.Action>
           </controls:SettingsRow>
-          <controls:SettingsRow Header="并发页面">
+          <controls:SettingsRow Header="并发页面" Description="每个画廊开始下载页面时采用新上限。">
             <controls:SettingsRow.Action>
               <StackPanel Orientation="Horizontal" Spacing="12">
                 <Slider Width="240" Minimum="1" Maximum="8" TickFrequency="1" IsSnapToTickEnabled="True"
@@ -515,7 +515,7 @@
           </Border>
 
           <TextBlock Classes="group-title" Text="以图搜图" />
-          <controls:SettingsRow Header="启用本地图片检索" Description="保存后手动建立索引，所有图片在本机处理。">
+          <controls:SettingsRow Header="启用本地图片检索" Description="启用后手动建立索引，所有图片在本机处理。">
             <controls:SettingsRow.Action><ToggleSwitch IsChecked="{Binding ImageSearchEnabled}" OnContent="" OffContent="" AutomationProperties.Name="启用以图搜图" /></controls:SettingsRow.Action>
           </controls:SettingsRow>
           <Border Classes="settings-row">
@@ -527,6 +527,8 @@
               <ItemsControl ItemsSource="{Binding Sources}">
                 <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:SourceRowViewModel"><CheckBox Content="{Binding DisplayName}" IsChecked="{Binding IndexImages}" AutomationProperties.Name="参与图片检索的数据源" /></DataTemplate></ItemsControl.ItemTemplate>
               </ItemsControl>
+              <SelectableTextBlock Text="{Binding IndexError}" Foreground="{DynamicResource AppWarningBrush}"
+                                   IsVisible="{Binding !!IndexError.Length}" TextWrapping="Wrap" />
               <Button Content="管理索引 / 以图搜图" Command="{Binding ManageImageSearchCommand}" HorizontalAlignment="Left" AutomationProperties.AutomationId="Settings.ImageSearch" />
             </StackPanel>
           </Border>
@@ -620,7 +622,7 @@
     <Border Grid.Row="2" Classes="statusbar">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
         <StackPanel Spacing="2" VerticalAlignment="Center">
-          <SelectableTextBlock Classes="muted" FontSize="12" Text="修改后点击“保存设置”生效。" TextWrapping="Wrap" />
+          <SelectableTextBlock Classes="muted" FontSize="12" Text="设置自动生效。更改下载位置时需确认。" TextWrapping="Wrap" />
           <SelectableTextBlock Text="{Binding DownloadStatus}" Classes="caption" TextWrapping="Wrap"
                                IsVisible="{Binding DownloadStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <ProgressBar IsVisible="{Binding IsSaving}" IsIndeterminate="True" Height="3" />

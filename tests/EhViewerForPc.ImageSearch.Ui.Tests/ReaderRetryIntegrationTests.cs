@@ -525,6 +525,7 @@ public sealed class ReaderRetryIntegrationTests
         internal byte[] Image { get; } = SyntheticImages.Create(99, 200, 280).EncodePng();
         internal readonly System.Collections.Concurrent.ConcurrentQueue<string> Requests = new();
         internal readonly TaskCompletionSource ImageStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource TagUpdateStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource GalleryStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource SecondPageStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -532,6 +533,15 @@ public sealed class ReaderRetryIntegrationTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string path = request.RequestUri!.AbsolutePath; Requests.Enqueue(path);
+            if (path == "/tags-before.json")
+            {
+                TagUpdateStarted.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+                return new(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"data":[{"namespace":"artist","data":{"name":{"name":"示例画师"}}}]}"""),
+                };
+            }
             if (BlockGallery && path.StartsWith("/g/", StringComparison.Ordinal))
             {
                 GalleryStarted.TrySetResult();
