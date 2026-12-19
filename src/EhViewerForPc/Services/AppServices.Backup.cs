@@ -78,16 +78,20 @@ public sealed partial class AppServices
             var existing = Works.Get(id);
             if (existing is null || existing.Token.Length == 0 && existing.Title.Length == 0)
             {
-                Works.Upsert(new WorkRecord
+                var imported = new WorkRecord
                 {
                     WorkId = id, Gid = g.Gid, Token = g.Token, Title = g.Title, ThumbnailUrl = g.ThumbUrl,
                     Metadata = new GalleryMetadata
                     {
                         JapaneseTitle = g.JapaneseTitle, Category = g.Category, Posted = g.Posted,
                         Rating = g.Rating, Uploader = g.Uploader,
+                        Language = existing?.Metadata?.Language ?? string.Empty,
                         Tags = existing?.Metadata?.Tags ?? [],
+                        LanguageUnverified = existing?.Metadata?.LanguageUnverified == true,
                     }
-                });
+                };
+                imported.Metadata.MarkLanguageUnverified();
+                Works.Upsert(imported);
                 updated = true;
             }
             if (!updated) continue;

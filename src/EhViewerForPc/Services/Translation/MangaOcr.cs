@@ -92,8 +92,7 @@ internal static partial class MangaOcr
                 if (review != MangaOcrReview.None || MakeRegion(box, i + 1, text) is not { } region) continue;
                 regions.Add(region);
                 // 即便语言标签过时，也能与剩余裁块并行准备译者。
-                if (prepareTranslation is not null && MangaTranslationSource.Classify(text) == MangaTranslationRegionReview.None &&
-                    !IsClearSoundEffect(text))
+                if (prepareTranslation is not null && MangaTranslationSource.ShouldPrepare(text))
                 {
                     prepareTranslation();
                     prepareTranslation = null;

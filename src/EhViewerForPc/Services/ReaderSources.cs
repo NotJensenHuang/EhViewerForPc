@@ -20,7 +20,7 @@ public interface IReaderSource
     string ProgressKey { get; }
 
     string Title { get; }
-    // 只用于调整译者预热时间。不能据此跳过整页识别或翻译。
+    // 当前副本唯一明确的语言。缺失或冲突时交给逐页判断。
     string? LanguageHint => null;
     string SourceLabel { get; }
     string DebugInfo { get; }
@@ -56,6 +56,7 @@ public sealed class LocalReaderSource : IReaderSource
     {
         _services = services;
         _gallery = gallery;
+        LanguageHint = ReaderLanguage.ForLocal(gallery, services.Works);
         _missingRanges = gallery.MissingRanges;
         services.Works.Upsert(new WorkRecord { WorkId = gallery.WorkId, Gid = gallery.Gid, Token = gallery.Token,
             Title = gallery.DisplayTitle, PageCount = gallery.ExpectedPages ?? gallery.PageCount });
@@ -92,7 +93,7 @@ public sealed class LocalReaderSource : IReaderSource
     public string StableId => _gallery.StableId;
     public string ProgressKey => _gallery.WorkId;
     public string Title => _gallery.DisplayTitle;
-    public string? LanguageHint => _gallery.Languages is [var language] ? language : null;
+    public string? LanguageHint { get; }
     public string SourceLabel => _gallery.SourceName;
     public string DebugInfo => $"{_gallery.StableId} · {Pages.Count} 页 · {_gallery.ExtensionSummary}";
     public IReadOnlyList<GalleryPage> Pages => _pages;
@@ -210,6 +211,7 @@ public sealed class OnlineReaderSource : IReaderSource, IDisposable
     {
         _services = services;
         _details = details;
+        LanguageHint = ReaderLanguage.ForOnline(details);
         _index = index;
 
         services.Works.Upsert(new WorkRecord { WorkId = details.Gid.ToString(CultureInfo.InvariantCulture), Gid = details.Gid, Token = details.Token,
@@ -244,7 +246,7 @@ public sealed class OnlineReaderSource : IReaderSource, IDisposable
     public string StableId => "online-" + _details.Gid.ToString(CultureInfo.InvariantCulture);
     public string ProgressKey => _details.Gid.ToString(CultureInfo.InvariantCulture);
     public string Title => _details.DisplayTitle;
-    public string? LanguageHint => _details.Language;
+    public string? LanguageHint { get; }
     public string SourceLabel => "在线 · " + EhUrls.SiteName(_details.Site ?? _services.Online.Site) + " · " + (_actualQuality.Length > 0 ? _actualQuality : _originalImages ? "原图" : $"压缩图 {_resampledWidth}px");
     public string DebugInfo => $"online:{_details.Gid} · {Pages.Count} 页 · 按需解析";
     public string MissingSummary => string.Empty;

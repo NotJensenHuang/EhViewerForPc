@@ -64,6 +64,9 @@ public sealed class WorkCatalog
                 work.Metadata ??= new GalleryMetadata();
                 if (work.Metadata.Tags.Length > 0) continue;
                 work.Metadata.Tags = (string[])tags.Clone();
+                // 备份标签仅按 GID 匹配，不含副本令牌。
+                if (Array.Exists(tags, static tag => tag.StartsWith("language:", StringComparison.OrdinalIgnoreCase)))
+                    work.Metadata.LanguageUnverified = true;
                 changed = true;
             }
         }
@@ -80,7 +83,12 @@ public sealed class WorkCatalog
                 if (string.IsNullOrEmpty(work.Token)) work.Token = previous.Token;
                 work.OriginSite ??= previous.OriginSite;
                 if (string.IsNullOrEmpty(work.ThumbnailUrl)) work.ThumbnailUrl = previous.ThumbnailUrl;
-                work.Metadata ??= previous.Metadata?.Clone();
+                if (work.Metadata is null && previous.Metadata is { } metadata)
+                {
+                    // 保留历史与收藏使用的新令牌，但不能把旧标签作为新副本的语言凭证。
+                    work.Metadata = metadata.Clone();
+                    if (work.Token != previous.Token) work.Metadata.MarkLanguageUnverified();
+                }
             }
             languageChanged = !string.Equals(previous?.Metadata?.Language ?? string.Empty,
                 work.Metadata?.Language ?? string.Empty, StringComparison.OrdinalIgnoreCase);

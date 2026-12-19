@@ -1,5 +1,13 @@
 # 变更记录
 
+## 2026-12-19 自动翻译整本跳过明确标注的中文作品
+
+- `ReaderLanguage.cs`、`ReaderSources.cs` 汇总当前副本和在线详情的语言证据，遇到双语、冲突、无标签或仅有汉化组署名时保留逐页识别。
+- `WorkCatalog.cs`、`OnlineFeedViewModel.LocalFavorites.cs` 使用最新有效令牌导航，补齐或更换令牌时保留旧语言供展示，待刷新在线详情后再用于整本判断。
+- `WorkRecord.cs`、`AppServices.Backup.cs` 记录并保留语言归属未核实状态，防止仅按 GID 恢复的语言标签误触整本跳过。`LanguageUnverified` 仅在为真时写入。
+- `ReaderPage.axaml.cs`、`ReaderViewModel.Translation.cs` 在自动任务开始前跳过明确的中文作品，页码区提示原因，保留手动翻译与 GPU 重试。
+- `MangaTranslationSource.cs`、`MangaTranslationWorker.cs`、`MangaOcr.cs` 结合独立对白和气泡逐区判断混排文字，调整译者预热与上下文筛选。见[语言判断实测](自动翻译语言判断实测-2026-12-19.md)。
+
 ## 2026-12-19 漫画自动翻译按区判断语言并改进原位排版
 
 - `MangaTranslationSource.cs`、`MangaOcrGeometry.cs`、`ReaderViewModel.Translation.cs` 分开处理混排对白，自动跳过疑似中文和无日语线索的区块，保留原因并允许手动重试。

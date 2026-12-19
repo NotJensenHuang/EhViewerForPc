@@ -19,6 +19,83 @@ public sealed class RemediationTests : IDisposable
     public RemediationTests() => Directory.CreateDirectory(_root);
 
     [Fact]
+    public void ChangingNavigationTokenKeepsLabelsButRequiresFreshLanguageEvidenceAfterRestart()
+    {
+        var paths = Paths("metadata");
+        using (var writes = new DeferredSaveQueue())
+        {
+            var catalog = new WorkCatalog(paths, writes);
+            catalog.Upsert(WorkRecord.FromDetails(new EhGalleryDetails
+            {
+                Gid = 42, Token = "aaaaaaaaaa", Language = "Chinese",
+                Tags = { new EhTag { Namespace = "language", Name = "chinese" } },
+            }));
+            catalog.Upsert(new WorkRecord
+            {
+                WorkId = "42", Gid = 42, Token = "bbbbbbbbbb", Title = "本地副本", PageCount = 35,
+            });
+        }
+        using (var writes = new DeferredSaveQueue())
+        {
+            var catalog = new WorkCatalog(paths, writes);
+            var work = Assert.IsType<WorkRecord>(catalog.Get("42"));
+            Assert.Equal("bbbbbbbbbb", work.Token);
+            Assert.Equal("Chinese", work.Metadata?.Language);
+            Assert.Equal("language:chinese", Assert.Single(work.Metadata!.Tags));
+            Assert.True(work.Metadata.LanguageUnverified);
+            Assert.Equal("本地副本", work.Title);
+            Assert.Equal(35, work.PageCount);
+            catalog.Upsert(new WorkRecord { WorkId = "42", Gid = 42, Token = "bbbbbbbbbb" });
+            Assert.True(catalog.Get("42")!.Metadata!.LanguageUnverified);
+
+            catalog.Upsert(WorkRecord.FromDetails(new EhGalleryDetails
+            {
+                Gid = 42, Token = "cccccccccc", Language = "Japanese",
+            }));
+        }
+        using var reopened = new DeferredSaveQueue();
+        var updated = Assert.IsType<WorkRecord>(new WorkCatalog(paths, reopened).Get("42"));
+        Assert.Equal("cccccccccc", updated.Token);
+        Assert.Equal("Japanese", updated.Metadata?.Language);
+        Assert.False(updated.Metadata!.LanguageUnverified);
+        Assert.Empty(updated.Metadata.Tags);
+        Assert.DoesNotContain("languageUnverified", File.ReadAllText(Path.Combine(paths.BaseDirectory, "works.json")),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void MissingTokensCanStillBeFilledAndEmptyUpdatesKeepTheKnownToken()
+    {
+        using var writes = new DeferredSaveQueue();
+        var catalog = new WorkCatalog(Paths("missing-token"), writes);
+        catalog.Upsert(new WorkRecord { WorkId = "42", Gid = 42, Metadata = new GalleryMetadata { Category = "Manga" } });
+        catalog.Upsert(new WorkRecord { WorkId = "42", Gid = 42, Token = "aaaaaaaaaa" });
+        catalog.Upsert(new WorkRecord { WorkId = "42", Gid = 42 });
+        Assert.Equal("aaaaaaaaaa", catalog.Get("42")?.Token);
+        Assert.Equal("Manga", catalog.Get("42")?.Metadata?.Category);
+        Assert.False(catalog.Get("42")!.Metadata!.LanguageUnverified);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReadingCannotAttachUnknownLanguageMetadataToANewToken(bool tagsOnly)
+    {
+        using var writes = new DeferredSaveQueue();
+        var catalog = new WorkCatalog(Paths("unverified"), writes);
+        if (tagsOnly)
+            catalog.FillMissingTags(new Dictionary<long, string[]> { [42] = ["language:chinese"] });
+        else
+            catalog.Upsert(new WorkRecord { WorkId = "42", Gid = 42, Metadata = new GalleryMetadata { Language = "Chinese" } });
+        catalog.Upsert(new WorkRecord { WorkId = "42", Gid = 42, Token = "bbbbbbbbbb" });
+        var work = Assert.IsType<WorkRecord>(catalog.Get("42"));
+        Assert.Equal("bbbbbbbbbb", work.Token);
+        Assert.True(work.Metadata!.LanguageUnverified);
+        if (tagsOnly) Assert.Equal("language:chinese", Assert.Single(work.Metadata.Tags));
+        else Assert.Equal("Chinese", work.Metadata.Language);
+    }
+
+    [Fact]
     public void LabeledGallerySurvivesScanAndCacheReload()
     {
         string folder = Path.Combine(_root, "art", "42-work");

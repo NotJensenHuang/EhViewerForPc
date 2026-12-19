@@ -503,20 +503,22 @@ public sealed partial class ReaderAutoTranslationTests
         public DelayedImageHandler Online { get; } = new();
         public Channel<Request> Requests { get; } = Channel.CreateUnbounded<Request>();
 
-        public ReaderPage CreateReader()
+        public ReaderPage CreateReader(Action<GalleryInfo>? configure = null)
         {
             var gallery = new GalleryInfo
             {
                 StableId = "translation-fixture", WorkId = "translation-fixture", Title = "漫画测试",
                 FolderName = "gallery", FolderPath = _gallery, PageCount = 3, MaxPageNumber = 3,
             };
+            configure?.Invoke(gallery);
             var source = new LocalReaderSource(Services, gallery);
             return new ReaderPage(new ReaderViewModel(Services, source, 1, TranslateAsync, static () => true));
         }
 
-        public ReaderPage CreateOnlineReader()
+        public ReaderPage CreateOnlineReader(Action<EhGalleryDetails>? configure = null)
         {
             var details = new EhGalleryDetails { Gid = 42, Token = "0123456789", Title = "在线样本", Pages = 1 };
+            configure?.Invoke(details);
             var index = OnlinePageIndex.ForClient(Services.Online, details.Gid, details.Token, details.Pages);
             var source = new OnlineReaderSource(Services, details, index);
             return new ReaderPage(new ReaderViewModel(Services, source, 1, TranslateAsync, static () => true));

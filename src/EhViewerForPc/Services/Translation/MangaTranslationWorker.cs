@@ -474,7 +474,7 @@ internal static class MangaTranslationWorker
         for (int i = first; i <= last; i++)
         {
             if (i == index || (sourceOnly && !HasReferenceText(regions[i].Text)) ||
-                (automatic && MangaTranslationSource.Classify(regions[i].Text) != MangaTranslationRegionReview.None)) continue;
+                (automatic && reviewed[i] is { SkippedByLanguage: true })) continue;
             sources |= MangaTranslationContextSources.NearbyDialogue;
             text.Append(sourceOnly ? (i < index ? "本页前方对白：" : "本页后方对白：") : (i < index ? "Before: " : "After: "))
                 .Append(PrefixWithoutSplittingSurrogates(regions[i].Text, 160));
@@ -489,8 +489,10 @@ internal static class MangaTranslationWorker
     {
         var text = new StringBuilder(480);
         // 手动强制翻译的中文区块也不能成为下一页自动翻译的日语语境。
-        IEnumerable<MangaTranslationRegion> regions = response.Regions.Where(static region =>
-            !region.SkippedByLanguage && MangaTranslationSource.Classify(region.SourceText) == MangaTranslationRegionReview.None);
+        bool chinesePage = MangaTranslationSource.HasChineseContext(response.Regions, static region => region.SourceText);
+        IEnumerable<MangaTranslationRegion> regions = response.Regions.Where(region =>
+            !region.SkippedByLanguage && MangaTranslationSource.Classify(region.SourceText, chinesePage,
+                region.BubbleInterior is not null || HasBubble(region.SourceRegionIds, response.OcrObservations)) == MangaTranslationRegionReview.None);
         if (sourceOnly) regions = regions.Where(static region => HasReferenceText(region.SourceText));
         foreach (MangaTranslationRegion region in regions.TakeLast(3))
         {
@@ -505,6 +507,13 @@ internal static class MangaTranslationWorker
                 .Append(PrefixWithoutSplittingSurrogates(region.TranslatedText, 80)).AppendLine();
         }
         return text.ToString();
+    }
+
+    private static bool HasBubble(int[] ids, MangaOcrObservation[] observations)
+    {
+        foreach (int id in ids)
+            if (id > 0 && id <= observations.Length && observations[id - 1].BubbleInstanceId.HasValue) return true;
+        return false;
     }
 
     private static bool HasReferenceText(string text)
@@ -535,18 +544,30 @@ internal static class MangaTranslationWorker
             translate = text => outputs.TryGetValue(text, out string? output) ? output : outputs[text] = infer(text);
         }
         var regions = new MangaTranslationRegion[ocr.Regions.Count];
+        if (automatic)
+        {
+            // 先填入所有跳过区块，前后文译者也能看到后方对白的最终语言判定。
+            bool chinesePage = MangaTranslationSource.HasChineseContext(ocr.Regions, static region => region.Text);
+            for (int i = 0; i < regions.Length; i++)
+            {
+                MangaOcrRegion region = ocr.Regions[i];
+                MangaTranslationRegionReview review = MangaTranslationSource.Classify(region.Text, chinesePage,
+                    region.BubbleInterior is not null || region.BubbleInstanceId.HasValue || HasBubble(region.SourceRegionIds, ocr.Observations));
+                if (review != MangaTranslationRegionReview.None)
+                    regions[i] = MakeRegion(i, region, region.Text.Trim(), "", review, null);
+            }
+        }
         var translatedSources = new Dictionary<string, int>(StringComparer.Ordinal);
         var ambiguousOutputs = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < regions.Length; i++)
         {
+            if (regions[i] is not null) continue;
             MangaOcrRegion region = ocr.Regions[i];
             string original = region.Text.Trim();
             string translated = "";
-            MangaTranslationRegionReview review = automatic
-                ? MangaTranslationSource.Classify(original) : MangaTranslationRegionReview.None;
+            MangaTranslationRegionReview review = MangaTranslationRegionReview.None;
             string? rejectedOutput = null;
-            if (review == MangaTranslationRegionReview.None && original.Length > 0 &&
-                (translate is not null || translateInContext is not null))
+            if (original.Length > 0 && (translate is not null || translateInContext is not null))
             {
                 try { translated = (translateInContext?.Invoke(original, i, regions) ?? translate!(original)).Trim(); }
                 catch (MangaTranslationRegionLimitException ex) { rejectedOutput = ex.PartialTranslation; }
@@ -582,15 +603,7 @@ internal static class MangaTranslationWorker
                     }
                 }
             }
-            regions[i] = new MangaTranslationRegion(original, translated, region.X, region.Y, region.Width, region.Height)
-            {
-                Id = i + 1,
-                SourceRegionIds = region.SourceRegionIds,
-                BubbleInterior = region.BubbleInterior,
-                BalancedBubbleInterior = region.BalancedBubbleInterior,
-                Review = review,
-                RejectedOutput = rejectedOutput is { Length: > 0 } ? PrefixWithoutSplittingSurrogates(rejectedOutput, 512).ToString() : null,
-            };
+            regions[i] = MakeRegion(i, region, original, translated, review, rejectedOutput);
         }
 
         if (ambiguousOutputs.Count > 0)
@@ -609,6 +622,18 @@ internal static class MangaTranslationWorker
             TargetLanguage = MangaTranslationWorker.TargetLanguage,
         };
     }
+
+    private static MangaTranslationRegion MakeRegion(int index, MangaOcrRegion region, string original, string translated,
+        MangaTranslationRegionReview review, string? rejectedOutput) =>
+        new(original, translated, region.X, region.Y, region.Width, region.Height)
+        {
+            Id = index + 1,
+            SourceRegionIds = region.SourceRegionIds,
+            BubbleInterior = region.BubbleInterior,
+            BalancedBubbleInterior = region.BalancedBubbleInterior,
+            Review = review,
+            RejectedOutput = rejectedOutput is { Length: > 0 } ? PrefixWithoutSplittingSurrogates(rejectedOutput, 512).ToString() : null,
+        };
 
     private const string DialoguePauses = "・･…‥.";
 

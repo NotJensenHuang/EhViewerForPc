@@ -69,6 +69,8 @@ public sealed partial class OnlineFeedViewModel
         {
             var work = _services.Works.Get(id) ?? new WorkRecord { WorkId = id, Gid = summary.Gid };
             work.OriginSite = summary.Site ?? _host.Site;
+            // 使用读者选中的站点与令牌导航，旧详情只用于展示，等待在线详情重新确认语言。
+            if (work.Token != summary.Token) work.Metadata?.MarkLanguageUnverified();
             work.Token = summary.Token;
             if (work.Title.Length == 0) work.Title = summary.Title;
             if (work.PageCount <= 0) work.PageCount = summary.Pages;

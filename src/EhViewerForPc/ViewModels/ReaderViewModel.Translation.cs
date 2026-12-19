@@ -42,9 +42,12 @@ public sealed partial class ReaderViewModel
         set => _services.SaveReaderAutoTranslation(value);
     }
 
-    internal bool CanScheduleAutoTranslation => AutoTranslateReaderPages && _hasTranslationModel();
+    private bool SkipChineseBook => AutoTranslateReaderPages && _source.LanguageHint == ReaderLanguage.Chinese;
 
-    public string AutomaticTranslationStatus => !_automaticTranslationStatus ? "" :
+    internal bool CanScheduleAutoTranslation => !_disposed && AutoTranslateReaderPages && !SkipChineseBook && _hasTranslationModel();
+
+    public string AutomaticTranslationStatus => SkipChineseBook ? "中文作品，已跳过自动翻译。" :
+        !_automaticTranslationStatus ? "" :
         _allTranslationsSkipped ? "已跳过，可手动翻译。" :
         HasTranslationGpuFallback ? (_translationExecutionFromCache ? "复用曾切换到 CPU 的翻译，可查看执行详情。" :
             "有模型切换到 CPU，可查看执行详情。") :
@@ -267,7 +270,7 @@ public sealed partial class ReaderViewModel
                     text.Append(region.Review switch
                     {
                         MangaTranslationRegionReview.AlreadyChinese => "疑似中文，已跳过自动翻译。",
-                        MangaTranslationRegionReview.NonJapanese => "未发现日语文字，已跳过自动翻译。",
+                        MangaTranslationRegionReview.NonJapanese => "未发现明确的日语对白，已跳过自动翻译。",
                         MangaTranslationRegionReview.Unchanged => "译文与原文相同",
                         MangaTranslationRegionReview.SourceLanguageResidue => "输出疑似仍为日语，待复核",
                         MangaTranslationRegionReview.SymbolOnly => "输出只有标点或符号，待复核",
@@ -450,12 +453,13 @@ public sealed partial class ReaderViewModel
     private void OnReaderAutoTranslationChanged(object? sender, EventArgs e)
     {
         OnPropertyChanged(nameof(AutoTranslateReaderPages));
+        OnPropertyChanged(nameof(AutomaticTranslationStatus));
         if (!AutoTranslateReaderPages)
         {
             CancelAutomaticTranslation();
             SetAutomaticTranslationStatus(false);
         }
-        else if (!HasTranslationResult)
+        else if (!IsTranslationRunning && !HasTranslationResult)
         {
             _attemptedTranslationImage = null;
         }

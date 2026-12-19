@@ -1,4 +1,5 @@
 using Avalonia.Headless.XUnit;
+using EhViewerForPc.Core.Models;
 using EhViewerForPc.Core.Online;
 using EhViewerForPc.ViewModels;
 
@@ -32,6 +33,35 @@ public sealed partial class OnlineParityIntegrationTests
         Assert.False(feed.TryPopTag());
         feed.OpenRankingCommand.Execute(new EhRankingEntry("1. ranked name", ""));
         Assert.Equal("ranked name", feed.Query);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("", true)]
+    [InlineData("aaaaaaaaaa", true)]
+    [InlineData("bbbbbbbbbb", false)]
+    public async Task SavingAnOnlineFavoriteKeepsNavigationSeparateFromUnverifiedDetails(
+        string previousToken, bool unverified)
+    {
+        using var fixture = new Fixture();
+        fixture.Services.Settings.Online.DefaultFavoriteSlot = -2;
+        fixture.Services.Works.Upsert(new WorkRecord
+        {
+            WorkId = "31", Gid = 31, Token = previousToken,
+            Metadata = new GalleryMetadata { Language = "Chinese", Tags = ["language:chinese"] },
+        });
+        using var shell = new ShellViewModel(fixture.Services);
+        var page = new EhGalleryListPage();
+        page.Items.Add(new EhGallerySummary { Gid = 31, Title = "在线收藏", Token = "bbbbbbbbbb" });
+        shell.Online.ApplyPage(page, "fixture", true);
+        Assert.Single(shell.Online.Items).FavoriteLocalCommand.Execute(null);
+        Assert.True(fixture.Services.Progress.Favorite("31"));
+        var work = Assert.IsType<WorkRecord>(fixture.Services.Works.Get("31"));
+        Assert.Equal("bbbbbbbbbb", work.Token);
+        Assert.Equal(unverified, work.Metadata!.LanguageUnverified);
+        Assert.Equal("Chinese", work.Metadata?.Language);
+        Assert.Equal("language:chinese", Assert.Single(work.Metadata!.Tags));
+        await shell.Favorites.LoadAsync(true);
+        Assert.Equal("bbbbbbbbbb", Assert.Single(shell.Favorites.Items).Summary.Token);
     }
 
     [AvaloniaFact]

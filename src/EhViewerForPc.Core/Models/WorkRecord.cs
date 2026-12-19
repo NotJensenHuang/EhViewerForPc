@@ -44,6 +44,17 @@ public sealed class GalleryMetadata
     public string FileSize { get; set; } = string.Empty;
     public double Rating { get; set; }
     public string[] Tags { get; set; } = [];
+    // 导航令牌可能来自另一份副本。仍保留原详情用于展示，只有新详情才能重新确认语言。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LanguageUnverified { get; set; }
+
+    public void MarkLanguageUnverified()
+    {
+        if (!string.IsNullOrWhiteSpace(Language) ||
+            Array.Exists(Tags, static tag => tag.StartsWith("language:", StringComparison.OrdinalIgnoreCase)))
+            LanguageUnverified = true;
+    }
+
     public GalleryMetadata Clone()
     {
         var copy = (GalleryMetadata)MemberwiseClone();

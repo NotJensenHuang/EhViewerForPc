@@ -123,7 +123,7 @@ public partial class ReaderPage : DocumentPage
         _autoTranslationTimer.Stop();
         try
         {
-            if (GetCurrentTranslationImage() is { } image)
+            if (_viewModel.CanScheduleAutoTranslation && GetCurrentTranslationImage() is { } image)
                 await _viewModel.TranslatePageAutomaticallyAsync(image, _currentTranslationImage);
         }
         catch (Exception ex)
